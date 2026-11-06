@@ -8,6 +8,7 @@
 #include "palette.h"
 #include "api.h"
 #include "config.h"
+#include "settings.h"
 
 WebSocketsServer webSocket(81);
 
@@ -40,7 +41,7 @@ static void wsHandleCommand(uint8_t num, JsonObjectConst msg) {
   if (strcmp(cmd, "info") == 0) {
     wsNotify(num);
     if (player.currentAnim() != ANIMATION_START_INDEX) {
-      player.holdFor(INTERVAL); //"reset" duration for any animation except start
+      player.holdFor(settings.cycleMs()); //"reset" duration for any animation except start
     }
 
   } else if (strcmp(cmd, "set") == 0) {

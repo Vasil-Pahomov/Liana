@@ -58,6 +58,7 @@ private:
 
     bool nightActive = false;
     int dayBrightness = 0;        // brightness to restore when the night is over
+    unsigned long lastNightCheckMs = 0;   // millis() of the last night mode check
 
     ChangeHandler changeHandler;
 
@@ -65,7 +66,7 @@ private:
     void notify();
     void pickNext();              // changes either the effect or the palette at random
     void nightModeUpdate();
-    bool isNightHour(int hour) const;
+    void setNight(bool night);
 };
 
 extern Player player;

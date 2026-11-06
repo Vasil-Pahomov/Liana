@@ -6,6 +6,7 @@
 #include "palette.h"
 #include "cycling.h"
 #include "timeutil.h"
+#include "time_of_day.h"
 
 Player player;
 
@@ -62,7 +63,7 @@ void Player::select(int animId, int palInd)
     animInd = animId;
     paletteInd = palInd;
     //startup animation has a fixed, shorter duration
-    deadline = millis() + ((animInd == ANIMATION_START_INDEX) ? START_ANIMATION_MS : INTERVAL);
+    deadline = millis() + ((animInd == ANIMATION_START_INDEX) ? START_ANIMATION_MS : settings.cycleMs());
     apply();
 }
 
@@ -70,7 +71,7 @@ void Player::setPalette(int palInd)
 {
     if (palInd < 0 || palInd >= PALETTE_COUNT) return;
     paletteInd = palInd;
-    deadline = millis() + INTERVAL;
+    deadline = millis() + settings.cycleMs();
     apply();
 }
 
@@ -117,19 +118,19 @@ void Player::setPalEnabled(int index, bool enabled)
     notify();
 }
 
-bool Player::isNightHour(int hour) const
-{
-    int from = settings.nightStartHour;
-    int to = settings.nightEndHour;
-    if (from == to) return false;
-    return (from < to) ? (hour >= from && hour < to) : (hour >= from || hour < to);
-}
-
 // switches night mode on/off according to the current local time
 void Player::nightModeUpdate()
 {
-    if (!settings.nightEnabled || timeStatus() != timeSet) return;
-    bool night = isNightHour(tz.hour());
+    if (!settings.nightEnabled) {
+        setNight(false); // night mode was switched off in the settings while the night was on
+        return;
+    }
+    if (timeStatus() != timeSet) return;
+    setNight(isInDailyWindow(tz.hour() * 60 + tz.minute(), settings.nightStart, settings.nightEnd));
+}
+
+void Player::setNight(bool night)
+{
     if (night == nightActive) return;
     nightActive = night;
     if (night) {
@@ -140,6 +141,24 @@ void Player::nightModeUpdate()
         settings.brightness = dayBrightness;
         Serial.println(F("Night mode off"));
     }
+
+    // the effect follows the night right away rather than at a later random change, which may be up to
+    // CYCLE_SECONDS_MAX away; the start animation is left to finish and pickNext() takes over after it,
+    // the magic effect chosen by hand is left alone
+    if (animInd > ANIMATION_START_INDEX && animInd < ANIM_COUNT) {
+        int next = -1;
+        if (night) {
+            next = settings.nightAnim;
+        } else if (animInd == settings.nightAnim) {
+            next = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
+        }
+        if (next >= 0 && next != animInd) {
+            animInd = next;
+            deadline = millis() + settings.cycleMs();
+            apply(); // notifies
+            return;
+        }
+    }
     notify();
 }
 
@@ -147,15 +166,22 @@ void Player::tick()
 {
     // the strip that is off or being updated never changes by itself
     if (animInd == ANIMATION_OFF_INDEX || animInd == ANIMATION_OTA_INDEX) return;
-    if (!timeReached(deadline)) return;
-    deadline = millis() + INTERVAL;
 
-    nightModeUpdate();
+    // checked every second rather than at each change, so that the night starts and ends on time
+    // whatever the cycling interval is; elapsed time, unlike a deadline, stays correct however long
+    // the strip has been off
+    if (millis() - lastNightCheckMs >= 1000) {
+        lastNightCheckMs = millis();
+        nightModeUpdate();
+    }
+
+    if (!timeReached(deadline)) return;
+    deadline = millis() + settings.cycleMs();
     pickNext();
 }
 
 // Either the effect or the palette changes, never both at once. Disabled items are skipped;
-// the start animation (0) never comes up by itself.
+// the start animation (0) never comes up by itself. At night the night effect stays and only the palette changes.
 void Player::pickNext()
 {
     int enabledAnims = settings.enabledAnimsCount();
@@ -164,7 +190,11 @@ void Player::pickNext()
     bool changePal = (animInd != ANIMATION_START_INDEX)
         && (!settings.isPalEnabled(paletteInd) || settings.enabledPalsCount() > 1);
 
-    if (changeAnim && changePal) {
+    if (nightActive) {
+        // back to the night effect after the start animation or an effect chosen by hand
+        changeAnim = (animInd != settings.nightAnim);
+        if (changeAnim) changePal = false;
+    } else if (changeAnim && changePal) {
         if (rngb() & 0x01) {
             changeAnim = false;
         } else {
@@ -173,10 +203,9 @@ void Player::pickNext()
     }
 
     if (changeAnim) {
-        int next = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
-        if (nightActive) {
-            next = settings.nightAnim; // stick to the night animation at nighttime
-        }
+        int next = nightActive
+            ? settings.nightAnim
+            : pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
         if (next >= 0) {
             Serial.print(F("anim->"));
             animInd = next;

@@ -1,11 +1,12 @@
 // Host-side unit tests (pio test -e native) for the Arduino-free parts of the firmware:
-// color math, palette interpolation, enable masks and the random cycling choice.
+// color math, palette interpolation, enable masks, the random cycling choice and time-of-day helpers.
 #include <unity.h>
 #include <math.h>
 #include "color.h"
 #include "palette.h"
 #include "enable_mask.h"
 #include "cycling.h"
+#include "time_of_day.h"
 
 // the firmware defines these in Liana.cpp
 static unsigned int rngState = 12345;
@@ -159,6 +160,64 @@ void test_pick_never_returns_start_animation() {
     }
 }
 
+// ---------- Time of day ----------
+
+void test_parse_time_of_day_valid() {
+    TEST_ASSERT_EQUAL_INT(0, parseTimeOfDay("00:00"));
+    TEST_ASSERT_EQUAL_INT(21 * 60 + 15, parseTimeOfDay("21:15"));
+    TEST_ASSERT_EQUAL_INT(6 * 60 + 5, parseTimeOfDay("6:05"));
+    TEST_ASSERT_EQUAL_INT(23 * 60 + 59, parseTimeOfDay("23:59:30"));
+}
+
+void test_parse_time_of_day_invalid() {
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay(nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay(""));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("21"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("24:00"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("12:60"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("12:5x"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("123:00"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay(":30"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("12:"));
+    TEST_ASSERT_EQUAL_INT(-1, parseTimeOfDay("1:2:3:4"));
+}
+
+void test_format_time_of_day() {
+    char buf[6];
+    formatTimeOfDay(0, buf);
+    TEST_ASSERT_EQUAL_STRING("00:00", buf);
+    formatTimeOfDay(21 * 60 + 5, buf);
+    TEST_ASSERT_EQUAL_STRING("21:05", buf);
+    formatTimeOfDay(23 * 60 + 59, buf);
+    TEST_ASSERT_EQUAL_STRING("23:59", buf);
+    TEST_ASSERT_EQUAL_INT(21 * 60 + 5, parseTimeOfDay("21:05"));
+}
+
+void test_daily_window_same_day() {
+    // 08:30..17:45
+    TEST_ASSERT_FALSE(isInDailyWindow(8 * 60 + 29, 8 * 60 + 30, 17 * 60 + 45));
+    TEST_ASSERT_TRUE(isInDailyWindow(8 * 60 + 30, 8 * 60 + 30, 17 * 60 + 45));
+    TEST_ASSERT_TRUE(isInDailyWindow(17 * 60 + 44, 8 * 60 + 30, 17 * 60 + 45));
+    TEST_ASSERT_FALSE(isInDailyWindow(17 * 60 + 45, 8 * 60 + 30, 17 * 60 + 45));
+}
+
+void test_daily_window_crosses_midnight() {
+    // 21:15..06:30
+    int from = 21 * 60 + 15, to = 6 * 60 + 30;
+    TEST_ASSERT_FALSE(isInDailyWindow(21 * 60 + 14, from, to));
+    TEST_ASSERT_TRUE(isInDailyWindow(21 * 60 + 15, from, to));
+    TEST_ASSERT_TRUE(isInDailyWindow(23 * 60 + 59, from, to));
+    TEST_ASSERT_TRUE(isInDailyWindow(0, from, to));
+    TEST_ASSERT_TRUE(isInDailyWindow(6 * 60 + 29, from, to));
+    TEST_ASSERT_FALSE(isInDailyWindow(6 * 60 + 30, from, to));
+    TEST_ASSERT_FALSE(isInDailyWindow(12 * 60, from, to));
+}
+
+void test_daily_window_empty() {
+    TEST_ASSERT_FALSE(isInDailyWindow(0, 600, 600));
+    TEST_ASSERT_FALSE(isInDailyWindow(600, 600, 600));
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     RUN_TEST(test_color_from_code);
@@ -177,5 +236,11 @@ int main(int argc, char **argv) {
     RUN_TEST(test_pick_skips_disabled_and_current);
     RUN_TEST(test_pick_returns_minus_one_without_candidates);
     RUN_TEST(test_pick_never_returns_start_animation);
+    RUN_TEST(test_parse_time_of_day_valid);
+    RUN_TEST(test_parse_time_of_day_invalid);
+    RUN_TEST(test_format_time_of_day);
+    RUN_TEST(test_daily_window_same_day);
+    RUN_TEST(test_daily_window_crosses_midnight);
+    RUN_TEST(test_daily_window_empty);
     return UNITY_END();
 }

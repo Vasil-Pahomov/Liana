@@ -11,6 +11,9 @@ struct Settings {
     int brightness = 100;    // global brightness, 0..255
     int neofeature = 0;      // color order of the strip, see NeoPixelType in NeoPixelWrapper.h
 
+    // how long an effect/palette plays before random cycling changes it, CYCLE_SECONDS_MIN..CYCLE_SECONDS_MAX
+    int cycleSeconds = CYCLE_SECONDS;
+
     // bit masks of effects/palettes excluded from random cycling (bit set = excluded)
     uint16_t disabledAnims = 0;
     uint16_t disabledPals = 0;
@@ -23,11 +26,12 @@ struct Settings {
     String mqttPass;
     String mqttTopic;
 
-    // night mode: a fixed effect with reduced brightness between nightStartHour and nightEndHour (local time)
+    // night mode: a fixed effect with reduced brightness from nightStart till nightEnd (local time);
+    // stored in config.json as "HH:MM"
     bool nightEnabled = (NIGHT_MODE_ENABLED != 0);
-    int nightStartHour = NIGHT_START_HOUR; // 0..23
-    int nightEndHour = NIGHT_END_HOUR;     // 0..23
-    int nightAnim = NIGHT_ANIMATION_INDEX; // regular effect id
+    int nightStart = NIGHT_START_MINUTE;   // minutes since midnight, 0..1439
+    int nightEnd = NIGHT_END_MINUTE;       // minutes since midnight, 0..1439
+    int nightAnim = NIGHT_ANIMATION_INDEX; // cyclable effect id, 1..ANIM_COUNT-1
     int nightBrightness = NIGHT_BRIGHTNESS;
 
     // clamps all fields to valid ranges
@@ -36,6 +40,8 @@ struct Settings {
     bool load();
     // validates and writes the file; returns false when the file could not be written
     bool save();
+
+    unsigned long cycleMs() const { return (unsigned long)cycleSeconds * 1000UL; }
 
     int enabledAnimsCount() const;
     int enabledPalsCount() const;

@@ -2,6 +2,7 @@
 	"leds": 100,
 	"brightness": 100,
 	"neofeature": 0,
+	"cycleSeconds": 30,
 	"disabledAnims": 0,
 	"disabledPals": 0,
 	"mqttHost": "",
@@ -11,8 +12,8 @@
 	"mqttPass": "",
 	"mqttTopic": "",
 	"nightEnabled": 1,
-	"nightStartHour": 21,
-	"nightEndHour": 6,
+	"nightStart": "21:00",
+	"nightEnd": "06:00",
 	"nightAnim": 5,
 	"nightBrightness": 50
 }

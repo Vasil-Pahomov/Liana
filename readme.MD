@@ -27,13 +27,13 @@
 1. Логика без привязки к железу (цвета, палитры, маски, выбор эффекта) покрыта тестами на хосте: `pio test -e native`.
 
 ## Управление модулем
-Сейчас после подачи питания модуль начинает проигрывать эффекты в случайном порядке со сменой каждые 30 секунд. В web-интерфейсе можно вручную переключать анимации и палитры, а также включать и выключать ленту.
+Сейчас после подачи питания модуль начинает проигрывать эффекты в случайном порядке со сменой каждые 30 секунд (интервал задаётся на странице "Лента", 5..3600 секунд). В web-интерфейсе можно вручную переключать анимации и палитры, а также включать и выключать ленту.
 Пока открыта основная страница web-интерфейса, автоматической смены эффектов не происходит!
 Длительным нажатием на кнопку эффекта или палитры можно исключить их из случайного перебора при закрытом web-интерфейсе. Так можно оставить только понравившиеся эффекты и палитры.
 В конце списка находится особенный эффект (Магия), разработанный преимущественно для новогодних ёлок. Когда он выбран, можно управлять светом при помощи наклонов устройства, на котором открыт web-интерфейс. Пример показан в этом видео: https://youtu.be/ZXqNeq31DUs. Наклоняйте устройство для смены "целевой точки", поворачивайте его для смены цвета и делайте выпад для подсветки.
 ВАЖНО: Этот эффект не показывается, если браузер устройства запрещает доступ к датчикам (https://w3c.github.io/deviceorientation/#security-and-privacy). К сожалению это ограничение распространяется на все сайты, работающие не по HTTPS. Т.к. настройка HTTPS в локальной сети ни разу не тривиальная, единственный известный мне способ заставить эффект работать - использовать браузер Chrome, включить опцию `--unsafely-treat-insecure-origin-as-secure` на странице chrome://flags и указать IP-адрес модуля в этой опции.
 
-Ночной режим: в заданные часы (по умолчанию с 21:00 до 6:00) играет один эффект ("Звёзды") с пониженной яркостью. Включается и настраивается на странице "Лента"; время берётся по NTP, часовой пояс задаётся флагом `TIMEZONE_POSIX` при сборке.
+Ночной режим: в заданное время (по умолчанию с 21:00 до 6:00, с точностью до минуты) играет один выбранный эффект (по умолчанию "Звёзды") с пониженной яркостью. Включается и настраивается на странице "Лента"; время берётся по NTP, часовой пояс задаётся флагом `TIMEZONE_POSIX` при сборке.
 
 Список эффектов и палитр прошивка отдаёт по адресу `GET /api/catalog`, текущее состояние - `GET /api/state`. Web-интерфейс строит кнопки из этого каталога и общается с модулем по WebSocket (порт 81) JSON-сообщениями, описание в `src/websocket.cpp`.
 
@@ -78,13 +78,13 @@ Be sure you use appropriate power source; most of ESP8266 board have voltage sta
 1. The hardware-independent logic (colors, palettes, masks, effect choice) has host-side tests: `pio test -e native`.
 
 ## Controlling the unit
-Currently, when unit is powered on, it starts to play animations in random order, changing every 30 seconds. With web browser, you can control animations and palettes manually. Also you can switch the strip on and off.
+Currently, when unit is powered on, it starts to play animations in random order, changing every 30 seconds (the interval is set on the "Strip" settings page, 5..3600 seconds). With web browser, you can control animations and palettes manually. Also you can switch the strip on and off.
 While main web page is open, no automatic change occurs.
 Long tapping on animation or palette disables it (excludes from random enumeration when web interface is closed).
 There's special animation at the end of the list (called 'Magic'), designed for New Year trees mainly. When it's selected, you can control the lights with your device accelerometer (as shown in this video: https://youtu.be/ZXqNeq31DUs). You tilt the device to alter "target point", roll it to change color and lunge to highlight.
 IMPORTANT NOTE: the Magic animation is hidden when browser restricts access to mobile device sensors (https://w3c.github.io/deviceorientation/#security-and-privacy). Unfortunately the restriction applies to all non-HTTPS sites. Since setting up proper HTTPS on local devices is cumbersome, the only way I know to make this animation work is using Chrome and enable `--unsafely-treat-insecure-origin-as-secure` option in chrome://flags and specify your IP address in the option value textbox.
 
-Night mode: during the configured hours (21:00 to 6:00 by default) a single effect ("Stars") plays with reduced brightness. It is enabled and configured on the "Strip" settings page; the time comes from NTP, the time zone is the `TIMEZONE_POSIX` build flag.
+Night mode: during the configured time (21:00 to 6:00 by default, to the minute) a single selected effect ("Stars" by default) plays with reduced brightness. It is enabled and configured on the "Strip" settings page; the time comes from NTP, the time zone is the `TIMEZONE_POSIX` build flag.
 
 The firmware lists its effects and palettes at `GET /api/catalog` and the current state at `GET /api/state`. The web interface builds its buttons from the catalog and talks to the unit over WebSocket (port 81) with JSON messages described in `src/websocket.cpp`.
 

@@ -15,6 +15,7 @@ WebServer webServer(80);
 #include "settings.h"
 #include "ota.h"
 #include "api.h"
+#include "time_of_day.h"
 
 extern Timezone tz;
 
@@ -121,7 +122,11 @@ bool webFileRead(String path) {
     return false;
   }
 
-  if (webServer.uri().indexOf("nocache") < 0)
+  //pages go through the template processor and carry current settings, so they must never come from the
+  //browser cache: a stale page shows old values and, when saved, writes them back (or drops new fields)
+  if (useTemplate || webServer.uri().indexOf("nocache") >= 0)
+    webServer.sendHeader("Cache-Control", "no-store");
+  else
     webServer.sendHeader("Cache-Control", " max-age=172800");
 
   File file = LIANA_FS.open(path, "r");
@@ -157,14 +162,18 @@ void webOnSetup() {
   settings.leds = webServer.arg("leds").toInt();
   settings.brightness = webServer.arg("brightness").toInt();
   settings.neofeature = webServer.arg("neofeature").toInt();
+  settings.cycleSeconds = webServer.arg("cycleSeconds").toInt();
   settings.nightEnabled = webServer.hasArg("nightEnabled");
-  settings.nightStartHour = webServer.arg("nightStartHour").toInt();
-  settings.nightEndHour = webServer.arg("nightEndHour").toInt();
+  //an unparsable time keeps the current value
+  int t = parseTimeOfDay(webServer.arg("nightStart").c_str());
+  if (t >= 0) settings.nightStart = t;
+  t = parseTimeOfDay(webServer.arg("nightEnd").c_str());
+  if (t >= 0) settings.nightEnd = t;
   settings.nightAnim = webServer.arg("nightAnim").toInt();
   settings.nightBrightness = webServer.arg("nightBrightness").toInt();
   settings.save();
-  Serial.printf("Setup saved: leds=%d, brightness=%d, neofeature=%d, night=%d\n",
-    settings.leds, settings.brightness, settings.neofeature, settings.nightEnabled);
+  Serial.printf("Setup saved: leds=%d, brightness=%d, neofeature=%d, cycle=%ds, night=%d\n",
+    settings.leds, settings.brightness, settings.neofeature, settings.cycleSeconds, settings.nightEnabled);
   webRedirectHomeWithRestartMessage();
 }
 
