@@ -105,3 +105,93 @@ label span {
 	height:2em;
 	width:100%
 }
+
+/* "solid color" effect: its button, and the panel with the color wheel and the switches shown while it plays */
+#magicc, #solidc, #solidp {
+	clear:both;
+}
+
+/* a finger resting on the wheel must not start a text selection (iOS) */
+#solidp {
+	-webkit-user-select:none;
+	user-select:none;
+	-webkit-touch-callout:none;
+}
+
+/* hue goes around (red at the top, clockwise), saturation grows from the white center to the rim */
+#wheel {
+	position:relative;
+	width:18em;
+	height:18em;
+	max-width:80vw;
+	max-height:80vw;
+	margin:1em auto;
+	border-radius:50%;
+	/* stays if the browser has no conic-gradient: the wheel still works, the dot shows the picked color */
+	background:#888;
+	background:
+		radial-gradient(circle closest-side, #fff, rgba(255,255,255,0)),
+		conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+	touch-action:none;
+	cursor:crosshair;
+}
+
+/* marks the picked color; main.js positions and paints it */
+#wheelDot {
+	position:absolute;
+	width:1.4em;
+	height:1.4em;
+	margin:-0.7em 0 0 -0.7em;
+	box-sizing:border-box;
+	border:3px solid #fff;
+	border-radius:50%;
+	box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000;
+	pointer-events:none;
+}
+
+/* switches */
+.sw {
+	display:inline-block;
+	margin:0.5em 1em;
+	line-height:2em;
+	cursor:pointer;
+	white-space:nowrap;
+}
+.sw input {
+	opacity:0;
+	position:fixed;
+	width:0;
+}
+.sw .tr {
+	float:none;
+	display:inline-block;
+	position:relative;
+	width:2.6em;
+	height:1.4em;
+	margin-right:0.5em;
+	border-radius:0.7em;
+	background-color:#444;
+	vertical-align:middle;
+	transition:background-color 0.2s;
+}
+.sw .tr:after {
+	content:"";
+	position:absolute;
+	left:0.15em;
+	top:0.15em;
+	width:1.1em;
+	height:1.1em;
+	border-radius:50%;
+	background-color:#fff;
+	transition:left 0.2s;
+}
+.sw input:checked + .tr {
+	background-color:#1fa3ec;
+}
+.sw input:checked + .tr:after {
+	left:1.35em;
+}
+.sw input:focus-visible + .tr {
+	outline:2px solid #fff;
+	outline-offset:2px;
+}

@@ -1,3 +1,4 @@
+#include <new>
 #include <NeoPixelBus.h>
 #include "color.h"
 #include "palette.h"
@@ -22,10 +23,42 @@ static inline RgbColor toStripColor(const Color& c, int brightness) {
     return RgbColor(r, g, b);
 }
 
+// heap left to WiFi, TCP, the web server and JSON after the engine buffers are reallocated at runtime
+#define HEAP_RESERVE 4096
+
+static size_t freeHeap() { return ESP.getFreeHeap(); }
+
+static size_t largestFreeBlock() {
+#if defined(ESP8266)
+    return ESP.getMaxFreeBlockSize();
+#else
+    return ESP.getMaxAllocHeap();
+#endif
+}
+
+// bytes per LED in the buffer of the strip driver; RGBW strips take 4
+static size_t stripBytesPerLed(int type) {
+    return (type == NeoPixelType_Rgbw || type == NeoPixelType_Grbw) ? 4 : 3;
+}
+
+// buffers of the strip driver: the ESP32 RMT method keeps a second one for sending, the ESP8266 UART method one
+#if defined(ESP32)
+#define STRIP_BUFFERS 2
+#else
+#define STRIP_BUFFERS 1
+#endif
+
+// whether the engine for this strip leaves HEAP_RESERVE free; checked before a runtime reallocation,
+// so that the unit keeps working (or restarts on purpose) rather than running out of memory later
+static bool enoughHeapFor(int leds, int type) {
+    size_t total = (size_t)leds * (sizeof(byte) + 2 * (2 * sizeof(Color) + sizeof(int)))
+                 + STRIP_BUFFERS * (size_t)leds * stripBytesPerLed(type) + sizeof(NeoPixelWrapper);
+    return freeHeap() >= total + HEAP_RESERVE;
+}
+
 void Anim::begin()
 {
     if (initialized) return;
-    ledsNum = settings.leds;
 
     // the registry must provide every regular effect id, otherwise cycling would select nothing
     for (int id = 0; id < ANIM_COUNT; id++) {
@@ -34,27 +67,124 @@ void Anim::begin()
         }
     }
 
+    outBrightness = settings.brightness;
+    if (!allocate(settings.leds, settings.neofeature)) {
+        Serial.println(F("Not enough memory for the LED buffers"));
+    }
+    nextFrameMs = millis();
+}
+
+bool Anim::allocate(int leds, int type)
+{
+    // The strip driver goes first, while the largest free blocks are still there. NeoPixelWrapper checks the
+    // pixel buffer before using it; the second (sending) buffer of the ESP32 RMT method is not visible from
+    // outside, so room for both is required up front (+64: allocator headers and the small bus objects).
+#if STRIP_BUFFERS > 1
+    if (largestFreeBlock() < STRIP_BUFFERS * (size_t)leds * stripBytesPerLed(type) + 64) {
+        release();
+        return false;
+    }
+#endif
+    strip = new (std::nothrow) NeoPixelWrapper();
+    if (strip == nullptr || !strip->Begin(type, leds, LED_PIN)) {
+        release();
+        return false;
+    }
+
     // height translation table (used by some effects to linearly align data across a NY tree assuming it's conic)
-    heightTable = new byte[ledsNum];
-    for (int i = 0; i < ledsNum; i++) {
-        heightTable[i] = (byte)floorf(255.0 * (1.0 - sqrtf(1.0 - (float)i / (float)ledsNum)));
+    heightTable = new (std::nothrow) byte[leds];
+    if (heightTable == nullptr) {
+        release();
+        return false;
+    }
+    for (int i = 0; i < leds; i++) {
+        heightTable[i] = (byte)floorf(255.0 * (1.0 - sqrtf(1.0 - (float)i / (float)leds)));
     }
 
     for (int s = 0; s < 2; s++) {
         EffectContext& ctx = slots[s].ctx;
-        ctx.leds = new Color[ledsNum];
-        ctx.tmp = new Color[ledsNum];
-        ctx.seq = new int[ledsNum]();
-        ctx.ledsNum = ledsNum;
+        ctx.leds = new (std::nothrow) Color[leds];
+        ctx.tmp = new (std::nothrow) Color[leds];
+        ctx.seq = new (std::nothrow) int[leds]();
+        if (ctx.leds == nullptr || ctx.tmp == nullptr || ctx.seq == nullptr) {
+            release();
+            return false;
+        }
+        ctx.ledsNum = leds;
         ctx.palette = PALETTES[0].palette;
         ctx.heightTable = heightTable;
     }
 
-    strip = new NeoPixelWrapper();
-    strip->Begin(settings.neofeature, ledsNum, LED_PIN);
-
-    nextFrameMs = millis();
+    ledsNum = leds;
+    stripType = type;
     initialized = true;
+    return true;
+}
+
+void Anim::release()
+{
+    for (int s = 0; s < 2; s++) {
+        dropEffect(slots[s]);
+        EffectContext& ctx = slots[s].ctx;
+        delete[] ctx.leds;
+        delete[] ctx.tmp;
+        delete[] ctx.seq;
+        ctx.leds = nullptr;
+        ctx.tmp = nullptr;
+        ctx.seq = nullptr;
+        ctx.ledsNum = 0;
+        ctx.heightTable = nullptr;
+    }
+    transitioning = false;
+
+    delete[] heightTable;
+    heightTable = nullptr;
+
+    // NeoPixelBus waits in its destructor until the last frame has been sent
+    delete strip;
+    strip = nullptr;
+
+    ledsNum = 0;
+    initialized = false;
+}
+
+void Anim::blank()
+{
+    if (strip == nullptr) return;
+    for (int i = 0; i < ledsNum; i++) {
+        strip->SetPixelColor(i, RgbColor(0));
+    }
+    strip->Show();
+}
+
+bool Anim::reconfigure(int leds, int type)
+{
+    if (initialized && leds == ledsNum && type == stripType) return true;
+
+    // a shorter strip would leave the LEDs past its end lit with the last frame, a different color
+    // order would show garbage there; the old driver turns the whole old strip off first
+    blank();
+    release();
+
+    if (!enoughHeapFor(leds, type)) {
+        Serial.printf("Not enough memory for %d LEDs: free %u, largest block %u\n",
+            leds, (unsigned)freeHeap(), (unsigned)largestFreeBlock());
+        return false;
+    }
+    if (!allocate(leds, type)) {
+        Serial.printf("Failed to allocate the buffers for %d LEDs\n", leds);
+        return false;
+    }
+    nextFrameMs = millis();
+    Serial.printf("Strip reconfigured: %d LEDs, type %d\n", leds, type);
+    return true;
+}
+
+void Anim::setBrightness(int value)
+{
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    outBrightness = value;
 }
 
 void Anim::dropEffect(Slot& s)
@@ -85,6 +215,9 @@ void Anim::select(int effectId, int palInd)
     s.effect = info->create();
     s.effect->attach(s.ctx);
     s.effect->setUp();
+    if (info->id == ANIMATION_SOLID_INDEX) {
+        static_cast<EffectSolid*>(s.effect)->setParams(solid, false);
+    }
 
     transitioning = (slots[1 - cur].effect != nullptr);
     transEndMs = millis() + TRANSITION_MS;
@@ -135,7 +268,7 @@ void Anim::run()
         }
     }
 
-    int brightness = settings.brightness;
+    int brightness = outBrightness;
     if (mix > 0) {
         // the outgoing effect keeps animating while it fades out
         o.effect->run();
@@ -157,5 +290,14 @@ void Anim::setMagicParams(byte ind, byte position, byte color, bool isBoom)
     Slot& s = slots[cur];
     if (s.effect != nullptr && s.info->id == ANIMATION_MAGIC_INDEX) {
         static_cast<EffectMagic*>(s.effect)->setParams(ind, position, color, isBoom);
+    }
+}
+
+void Anim::setSolidParams(const SolidParams& p)
+{
+    solid = p;
+    Slot& s = slots[cur];
+    if (s.effect != nullptr && s.info->id == ANIMATION_SOLID_INDEX) {
+        static_cast<EffectSolid*>(s.effect)->setParams(solid, true);
     }
 }

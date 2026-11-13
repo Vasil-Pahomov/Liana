@@ -6,9 +6,12 @@
 
 // Runtime settings, persisted as JSON in CONFIG_FILE_NAME on the flash file system.
 // The initializers below are the defaults; they apply to keys missing in the file.
+// Changes made at runtime take effect without a restart: Player::applySettings() and mqttApplySettings().
 struct Settings {
     int leds = 100;          // number of LEDs in the strip, 1..MAXLEDS
-    int brightness = 100;    // global brightness, 0..255
+    // configured (daytime) brightness, 0..255; night mode and MQTT change only the brightness of the strip
+    // (Player::brightness()), never this value, so it is what the strip starts with
+    int brightness = 100;
     int neofeature = 0;      // color order of the strip, see NeoPixelType in NeoPixelWrapper.h
 
     // how long an effect/palette plays before random cycling changes it, CYCLE_SECONDS_MIN..CYCLE_SECONDS_MAX
@@ -38,14 +41,15 @@ struct Settings {
     void validate();
     // reads the file; on any error keeps the defaults and returns false
     bool load();
-    // validates and writes the file; returns false when the file could not be written
+    // validates and writes the file (through a temporary copy, so a failed write keeps the old file);
+    // returns false when the file could not be written
     bool save();
 
     unsigned long cycleMs() const { return (unsigned long)cycleSeconds * 1000UL; }
 
     int enabledAnimsCount() const;
     int enabledPalsCount() const;
-    // special effects (magic, OTA, off) are always "enabled"
+    // special effects (magic, solid color, OTA, off) are always "enabled"
     bool isAnimEnabled(int id) const;
     bool isPalEnabled(int index) const;
     void setAnimEnabled(int id, bool enabled);

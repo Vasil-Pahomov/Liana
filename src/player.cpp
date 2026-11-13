@@ -12,6 +12,9 @@ Player player;
 
 extern Timezone tz;
 
+// period of the night mode check
+static const unsigned long NIGHT_CHECK_MS = 1000;
+
 static int arduinoRandom(int from, int to) {
     return (int)random(from, to);
 }
@@ -23,8 +26,16 @@ void Player::begin()
     while (!settings.isPalEnabled(paletteInd) && paletteInd < PALETTE_COUNT - 1) {
         paletteInd++;
     }
+    dayBrightness = settings.brightness;
+    setOutputBrightness(dayBrightness);
     deadline = millis() + START_ANIMATION_MS;
     apply();
+}
+
+void Player::setOutputBrightness(int brightness)
+{
+    outBrightness = brightness;
+    anim.setBrightness(brightness);
 }
 
 void Player::apply()
@@ -35,6 +46,7 @@ void Player::apply()
 
 void Player::notify()
 {
+    solidDirty = false; // the state that is reported includes the solid color input
     if (changeHandler) changeHandler();
 }
 
@@ -46,9 +58,28 @@ PlayerState Player::state() const
     s.on = isOn();
     s.disabledAnims = settings.disabledAnims;
     s.disabledPals = settings.disabledPals;
-    s.brightness = settings.brightness;
+    s.brightness = outBrightness;
     s.nightActive = nightActive;
+    s.ledsOk = anim.ready();
+    s.solid = anim.solidParams();
     return s;
+}
+
+const SolidParams& Player::solid() const
+{
+    return anim.solidParams();
+}
+
+void Player::setSolid(const SolidParams& p)
+{
+    const SolidParams& old = anim.solidParams();
+    // the color wheel of the web page repeats itself while the finger rests on it
+    if (p.color.r == old.color.r && p.color.g == old.color.g && p.color.b == old.color.b
+        && p.flicker == old.flicker && p.sparks == old.sparks) return;
+    anim.setSolidParams(p);
+    // reported by tick() once the changes have stopped coming, see SOLID_NOTIFY_MS
+    solidDirty = true;
+    solidChangedMs = millis();
 }
 
 bool Player::isOn() const
@@ -94,8 +125,66 @@ void Player::setBrightness(int brightness)
 {
     if (brightness < 0) brightness = 0;
     if (brightness > 255) brightness = 255;
-    settings.brightness = brightness;
+    if (!nightActive) dayBrightness = brightness;
+    setOutputBrightness(brightness);
     notify();
+}
+
+Player::ApplyResult Player::applySettings(const Settings& before)
+{
+    ApplyResult result = APPLIED;
+
+    // new buffers and a new strip driver, the current effect starts over on them;
+    // an engine that failed to start is retried with whatever the form sent
+    bool stripChanged = settings.leds != before.leds || settings.neofeature != before.neofeature;
+    if (stripChanged || !anim.ready()) {
+        bool wasReady = anim.ready();
+        if (anim.reconfigure(settings.leds, settings.neofeature)) {
+            anim.select(animInd, paletteInd);
+        } else {
+            // a restart gives a fresh, unfragmented heap, which may fit what this one does not;
+            // the same strip that has already failed at start would fail again
+            result = (wasReady || stripChanged) ? NEEDS_RESTART : NO_MEMORY;
+        }
+    }
+
+    // the form shows the configured brightness, so saving it applies it, replacing one set by MQTT;
+    // set before the night check below, so that a night ending here returns to the new value
+    dayBrightness = settings.brightness;
+
+    // a new night window takes effect now rather than at the next tick(), so that a night effect changed
+    // in the same form is switched once; a night that starts here selects the new night effect itself
+    bool wasNight = nightActive;
+    int animBefore = animInd;
+    bool windowChanged = settings.nightEnabled != before.nightEnabled
+        || settings.nightStart != before.nightStart || settings.nightEnd != before.nightEnd;
+    if (windowChanged) {
+        lastNightCheckMs = millis();
+        nightModeUpdate();
+    }
+
+    bool timed = animInd != ANIMATION_START_INDEX && animInd != ANIMATION_OFF_INDEX && animInd != ANIMATION_OTA_INDEX;
+    // skipped when setNight() above has already changed the effect, so that it changes once
+    if (wasNight && animBefore == before.nightAnim && animInd == animBefore && settings.nightAnim != before.nightAnim) {
+        // the previous night effect is playing: the new one replaces it while the night goes on, a random
+        // effect if the night has just ended (setNight(false) only leaves the current night effect).
+        // An effect chosen by hand at night is left alone, pickNext() returns to the night effect after it.
+        int next = nightActive
+            ? settings.nightAnim
+            : pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
+        if (next >= 0 && next != animInd) {
+            animInd = next;
+            deadline = millis() + settings.cycleMs();
+            anim.select(animInd, paletteInd);
+        }
+    } else if (settings.cycleSeconds != before.cycleSeconds && timed) {
+        // the new interval counts from now, otherwise a shorter one would wait for the rest of the old one
+        deadline = millis() + settings.cycleMs();
+    }
+
+    setOutputBrightness(nightActive ? settings.nightBrightness : dayBrightness);
+    notify();
+    return result;
 }
 
 void Player::setAnimEnabled(int id, bool enabled)
@@ -125,7 +214,9 @@ void Player::nightModeUpdate()
         setNight(false); // night mode was switched off in the settings while the night was on
         return;
     }
-    if (timeStatus() != timeSet) return;
+    // timeNeedsSync is a clock that keeps running past a failed NTP refresh (no internet for over an hour):
+    // accurate enough for the night window, which would otherwise freeze in its current state
+    if (timeStatus() == timeNotSet) return;
     setNight(isInDailyWindow(tz.hour() * 60 + tz.minute(), settings.nightStart, settings.nightEnd));
 }
 
@@ -134,17 +225,16 @@ void Player::setNight(bool night)
     if (night == nightActive) return;
     nightActive = night;
     if (night) {
-        dayBrightness = settings.brightness;
-        settings.brightness = settings.nightBrightness;
+        setOutputBrightness(settings.nightBrightness);
         Serial.println(F("Night mode on"));
     } else {
-        settings.brightness = dayBrightness;
+        setOutputBrightness(dayBrightness);
         Serial.println(F("Night mode off"));
     }
 
     // the effect follows the night right away rather than at a later random change, which may be up to
     // CYCLE_SECONDS_MAX away; the start animation is left to finish and pickNext() takes over after it,
-    // the magic effect chosen by hand is left alone
+    // an interactive effect (magic, solid color) chosen by hand is left alone
     if (animInd > ANIMATION_START_INDEX && animInd < ANIM_COUNT) {
         int next = -1;
         if (night) {
@@ -164,16 +254,22 @@ void Player::setNight(bool night)
 
 void Player::tick()
 {
-    // the strip that is off or being updated never changes by itself
-    if (animInd == ANIMATION_OFF_INDEX || animInd == ANIMATION_OTA_INDEX) return;
+    // one report for a whole gesture over the color wheel, see setSolid()
+    if (solidDirty && millis() - solidChangedMs >= SOLID_NOTIFY_MS) {
+        notify();
+    }
 
     // checked every second rather than at each change, so that the night starts and ends on time
-    // whatever the cycling interval is; elapsed time, unlike a deadline, stays correct however long
-    // the strip has been off
-    if (millis() - lastNightCheckMs >= 1000) {
+    // whatever the cycling interval is. Also while the strip is off or being updated: setNight() then
+    // changes only the flag and the brightness, which keeps a brightness set by MQTT meanwhile on the
+    // right side of the day/night split
+    if (millis() - lastNightCheckMs >= NIGHT_CHECK_MS) {
         lastNightCheckMs = millis();
         nightModeUpdate();
     }
+
+    // the strip that is off or being updated never changes by itself
+    if (animInd == ANIMATION_OFF_INDEX || animInd == ANIMATION_OTA_INDEX) return;
 
     if (!timeReached(deadline)) return;
     deadline = millis() + settings.cycleMs();
@@ -194,6 +290,12 @@ void Player::pickNext()
         // back to the night effect after the start animation or an effect chosen by hand
         changeAnim = (animInd != settings.nightAnim);
         if (changeAnim) changePal = false;
+    } else if (animInd >= ANIM_COUNT) {
+        // an interactive effect (magic, solid color) is here only while its web page keeps postponing this
+        // change; the page is gone, so the effect always gives way to a regular one. A palette change
+        // would mean nothing to it and would keep it for one more interval.
+        changeAnim = true;
+        changePal = false;
     } else if (changeAnim && changePal) {
         if (rngb() & 0x01) {
             changeAnim = false;

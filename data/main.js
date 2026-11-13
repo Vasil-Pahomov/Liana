@@ -1,10 +1,37 @@
 // Liana web UI. The effect and palette lists are built from GET /api/catalog,
 // the live state comes from the WebSocket on port 81 (JSON messages, see src/websocket.cpp).
+// Two effects are interactive and have buttons of their own below the lists: "magic" follows the
+// orientation of the device, "solid color" shows a color wheel and two switches while it plays.
 
 const ESP_WS = "ws://" + location.hostname + ":81/";
 const LONG_PRESS_MS = 1000;   // long press on an effect/palette excludes it from random cycling
 const POINT_INTERVAL_MS = 50; // throttle of orientation messages for the "magic" effect
 const MAGIC_KIND = "magic";
+const SOLID_KIND = "solid";
+const SOLID_INTERVAL_MS = 100;  // throttle of color messages for the "solid color" effect
+const SOLID_ECHO_MS = 1000;     // after a change made here, a state the firmware sent before it got the change is ignored
+const SOLID_WHITE_ZONE = 0.07;  // part of the wheel radius around the center that gives pure white
+const SAVE_MESSAGE_MS = 5000;     // how long a success message stays
+const RESTART_MESSAGE_MS = 30000; // the restart message goes away by itself if the reconnect is not seen
+const OK_COLOR = '#4c4';
+const NOMEM_TEXT = 'Лента не работает: не хватает памяти на столько светодиодов, уменьшите их число на странице «Лента»';
+
+// outcome of a settings form: the firmware redirects here with ?saved=<outcome> (see src/web.cpp)
+const SAVE_MESSAGES = {
+	ok: {text: 'Настройки сохранены и применены', color: OK_COLOR, hideMs: SAVE_MESSAGE_MS},
+	unsaved: {text: 'Настройки применены, но не записаны во флеш: после перезагрузки вернутся прежние', color: 'red'},
+	restart: {text: 'Настройки сохранены. Для новых параметров ленты не хватило памяти, модуль перезагружается...',
+		color: 'orange', restart: true},
+	restartold: {text: 'Для новых параметров ленты не хватило памяти, а записать настройки во флеш не удалось: ' +
+		'модуль перезагружается с прежними...', color: 'red', restart: true},
+	nomem: {text: NOMEM_TEXT, color: 'red'},
+	nomemunsaved: {text: NOMEM_TEXT + '. Настройки не записаны во флеш: после перезагрузки вернутся прежние', color: 'red'}
+};
+
+let msgKey = null;            // what #savemsg shows now
+let msgTimer = null;
+let restartExpected = false;  // the firmware announced a restart...
+let restartSeen = false;      // ...and the connection has dropped since
 
 let wsconn = null;
 let catalog = null;
@@ -70,9 +97,12 @@ function renderCatalog(cat) {
 	const anims = byId('anims');
 	const pals = byId('pals');
 	const magic = byId('magicc');
+	const solid = byId('solidc');
 	anims.innerHTML = '';
 	pals.innerHTML = '';
 	magic.innerHTML = '';
+	solid.innerHTML = '';
+	solidId = null;
 
 	for (const e of cat.effects) {
 		if (e.kind === 'regular') {
@@ -83,6 +113,11 @@ function renderCatalog(cat) {
 			const span = document.createElement('span');
 			span.textContent = e.title.toUpperCase();
 			addChoice(magic, 'a', e.id, span, null);
+		} else if (e.kind === SOLID_KIND) {
+			const span = document.createElement('span');
+			span.textContent = e.title.toUpperCase();
+			addChoice(solid, 'a', e.id, span, null);
+			solidId = e.id;
 		}
 	}
 	// the magic effect needs the device orientation sensors
@@ -117,6 +152,9 @@ function applyState(s) {
 		if (ctl) ctl.disabled = ((s.disabledPals >> p.id) & 1) === 1;
 	}
 	updateSensors(s.on ? s.anim : null);
+	showSolid(s.on && s.anim === solidId);
+	if (s.solid) applySolidState(s.solid); // missing in older firmware
+	showLedsState(s);
 }
 
 // --- user actions ---
@@ -136,6 +174,8 @@ function onAPChange() {
 	if (anim === null || pal === null) return;
 	send({cmd: 'set', anim: anim, pal: pal});
 	updateSensors(anim);
+	// the panel opens below the button, which is the last one on the page
+	if (showSolid(anim === solidId)) byId('solidp').scrollIntoView({block: 'nearest', behavior: 'smooth'});
 	onStopLP();
 }
 
@@ -201,6 +241,171 @@ function handleMotion(e) {
 	preAcc = e.acceleration.y;
 }
 
+// --- "solid color" effect: color wheel and switches ---
+// The panel is shown while the effect plays. The wheel is HSV at full value: the hue goes around
+// (red at the top, clockwise), the saturation grows from the white center to the rim; the brightness
+// is that of the strip. The firmware crossfades from one color to the next (see src/anim_solid.cpp).
+
+let solidId = null;          // id of the effect, null when the firmware does not have it
+let solidHue = 0;            // the picked color: hue in degrees...
+let solidSat = 1;            // ...and saturation 0..1
+let solidPointer = null;     // id of the pointer (finger, mouse) that is on the wheel now
+let solidChangedMs = 0;      // when the user last changed the color or a switch here
+let solidSentMs = 0;         // when the color was last sent
+let solidTimer = null;       // delayed sending of the latest color
+
+// HSV with full value to [r, g, b]
+function hueSatToRgb(h, s) {
+	function channel(n) {
+		const k = (n + h / 60) % 6;
+		return Math.round(255 * (1 - s * Math.max(0, Math.min(k, 4 - k, 1))));
+	}
+	return [channel(5), channel(3), channel(1)];
+}
+
+// the opposite; the value is dropped, the wheel has no place for it
+function rgbToHueSat(r, g, b) {
+	const max = Math.max(r, g, b);
+	const d = max - Math.min(r, g, b);
+	if (max === 0 || d === 0) return {h: 0, s: 0};
+	let h;
+	if (max === r) h = ((g - b) / d) % 6;
+	else if (max === g) h = (b - r) / d + 2;
+	else h = (r - g) / d + 4;
+	h *= 60;
+	if (h < 0) h += 360;
+	return {h: h, s: d / max};
+}
+
+function solidHex() {
+	return '#' + hueSatToRgb(solidHue, solidSat).map(function(v) {
+		return (v < 16 ? '0' : '') + v.toString(16);
+	}).join('').toUpperCase();
+}
+
+function placeSolidDot() {
+	const dot = byId('wheelDot');
+	const a = solidHue * Math.PI / 180;
+	dot.style.left = (50 + 50 * solidSat * Math.sin(a)) + '%';
+	dot.style.top = (50 - 50 * solidSat * Math.cos(a)) + '%';
+	dot.style.backgroundColor = solidHex();
+}
+
+// shows or hides the panel; true when it has just appeared
+function showSolid(wanted) {
+	const panel = byId('solidp');
+	const was = panel.style.display !== 'none';
+	panel.style.display = wanted ? '' : 'none';
+	if (!wanted) {
+		solidPointer = null;
+		if (solidTimer !== null) {
+			window.clearTimeout(solidTimer);
+			solidTimer = null;
+		}
+	}
+	return wanted && !was;
+}
+
+// color and switches from the firmware: the initial ones, and changes made on another device
+function applySolidState(st) {
+	// what the user is doing here is newer; the page asks for the state every 5 s, so it catches up later
+	if (solidPointer !== null || solidTimer !== null || Date.now() - solidChangedMs < SOLID_ECHO_MS) return;
+	const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(st.color || '');
+	// the color picked here comes back as it was sent: the dot stays where the finger left it
+	if (m && st.color.toUpperCase() !== solidHex()) {
+		const hs = rgbToHueSat(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16));
+		solidHue = hs.h;
+		solidSat = hs.s;
+	}
+	placeSolidDot();
+	byId('solidFlicker').checked = !!st.flicker;
+	byId('solidSparks').checked = !!st.sparks;
+}
+
+function sendSolidColor() {
+	solidTimer = null;
+	solidSentMs = Date.now();
+	solidChangedMs = solidSentMs;
+	send({cmd: 'solid', color: solidHex()});
+}
+
+function pickSolidColor(e) {
+	const rect = byId('wheel').getBoundingClientRect();
+	const radius = rect.width / 2;
+	if (radius <= 0) return;
+	const dx = e.clientX - (rect.left + radius);
+	const dy = e.clientY - (rect.top + radius);
+	const sat = Math.min(1, Math.sqrt(dx * dx + dy * dy) / radius);
+	solidSat = sat < SOLID_WHITE_ZONE ? 0 : sat;
+	if (dx !== 0 || dy !== 0) solidHue = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+	solidChangedMs = Date.now();
+	placeSolidDot();
+
+	// at most one message per SOLID_INTERVAL_MS; the delayed one takes whatever color is the latest by then,
+	// so the color the finger stops at is always sent
+	if (solidTimer !== null) return;
+	const wait = SOLID_INTERVAL_MS - (Date.now() - solidSentMs);
+	if (wait <= 0) {
+		sendSolidColor();
+	} else {
+		solidTimer = window.setTimeout(sendSolidColor, wait);
+	}
+}
+
+function onSolidSwitch(e) {
+	const msg = {cmd: 'solid'};
+	msg[e.currentTarget === byId('solidFlicker') ? 'flicker' : 'sparks'] = e.currentTarget.checked;
+	solidChangedMs = Date.now();
+	send(msg);
+}
+
+function initSolid() {
+	const wheel = byId('wheel');
+	wheel.addEventListener('pointerdown', function(e) {
+		if (solidPointer !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+		solidPointer = e.pointerId;
+		// the finger may leave the wheel while it is down
+		try { wheel.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is gone already */ }
+		e.preventDefault();
+		pickSolidColor(e);
+	});
+	wheel.addEventListener('pointermove', function(e) {
+		if (e.pointerId === solidPointer) pickSolidColor(e);
+	});
+	function release(e) {
+		if (e.pointerId !== solidPointer) return;
+		solidPointer = null;
+		solidChangedMs = Date.now();
+	}
+	wheel.addEventListener('pointerup', release);
+	wheel.addEventListener('pointercancel', release);
+	wheel.addEventListener('lostpointercapture', release);
+
+	// browsers without pointer events (iOS before 13): touch and mouse events instead
+	if (!window.PointerEvent) {
+		const touch = function(e) {
+			e.preventDefault(); // no scrolling of the page
+			if (e.type === 'touchstart') solidPointer = -1;
+			if (solidPointer !== null) pickSolidColor(e.targetTouches[0]);
+		};
+		const touchEnd = function() {
+			solidPointer = null;
+			solidChangedMs = Date.now();
+		};
+		wheel.addEventListener('touchstart', touch, {passive: false});
+		wheel.addEventListener('touchmove', touch, {passive: false});
+		wheel.addEventListener('touchend', touchEnd);
+		wheel.addEventListener('touchcancel', touchEnd);
+		wheel.addEventListener('mousedown', function(e) {
+			if (e.button === 0) pickSolidColor(e);
+		});
+	}
+
+	byId('solidFlicker').addEventListener('change', onSolidSwitch);
+	byId('solidSparks').addEventListener('change', onSolidSwitch);
+	placeSolidDot();
+}
+
 // --- connection ---
 
 function keepAlive() {
@@ -215,6 +420,7 @@ function connectws() {
 		send({cmd: 'info'});
 		byId('dscon').style.display = 'none';
 		byId('allc').style.display = '';
+		onReconnected();
 	};
 	wsconn.onerror = function (error) {
 		console.log('WS error ' + error);
@@ -232,6 +438,7 @@ function connectws() {
 		}
 	};
 	wsconn.onclose = function () {
+		if (restartExpected) restartSeen = true;
 		byId('dscon').style.display = '';
 		byId('allc').style.display = 'none';
 		byId('dscon').innerText = 'Нет соединения, повтор...';
@@ -249,14 +456,76 @@ function loadCatalog() {
 			keepAlive();
 		})
 		.catch(function(err) {
+			// the announced restart came before the page got connected
+			if (restartExpected) restartSeen = true;
 			byId('dscon').innerText = 'Нет связи с модулем, повтор...';
 			console.log('Catalog error: ' + err);
 			window.setTimeout(loadCatalog, 2000);
 		});
 }
 
+// --- messages above the controls ---
+
+function showMessage(key, text, color, hideMs) {
+	const el = byId('savemsg');
+	hideMessage();
+	msgKey = key;
+	el.textContent = text;
+	el.style.color = color;
+	el.style.display = '';
+	if (hideMs) msgTimer = window.setTimeout(hideMessage, hideMs);
+}
+
+function hideMessage() {
+	if (msgTimer !== null) {
+		window.clearTimeout(msgTimer);
+		msgTimer = null;
+	}
+	msgKey = null;
+	byId('savemsg').style.display = 'none';
+}
+
+function showSaveOutcome() {
+	const match = /[?&]saved=([a-z]+)/.exec(location.search);
+	if (!match) return;
+	// a reload or a bookmark must not show the message again
+	if (window.history && history.replaceState) history.replaceState(null, '', location.pathname);
+	const msg = SAVE_MESSAGES[match[1]];
+	if (!msg) return;
+	if (msg.restart) {
+		restartExpected = true;
+		window.setTimeout(function() {
+			if (!restartExpected) return;
+			restartExpected = false;
+			if (msgKey === match[1]) hideMessage();
+		}, RESTART_MESSAGE_MS);
+	}
+	showMessage(match[1], msg.text, msg.color, msg.hideMs);
+}
+
+// the strip is stopped for lack of memory (ledsOk is missing in older firmware); while a restart is
+// scheduled (announced to this page, or "restarting" for a save made from another one) the engine
+// is stopped on purpose
+function showLedsState(s) {
+	const shown = (msgKey === 'nomem' || msgKey === 'nomemunsaved');
+	if (s.ledsOk === false && !restartExpected && !s.restarting) {
+		if (!shown) showMessage('nomem', NOMEM_TEXT, 'red');
+	} else if (shown) {
+		hideMessage();
+	}
+}
+
+function onReconnected() {
+	if (restartExpected && restartSeen) {
+		restartExpected = false;
+		showMessage('restarted', 'Модуль перезагружен', OK_COLOR, SAVE_MESSAGE_MS);
+	}
+}
+
 function start() {
 	byId('onBox').addEventListener('change', onOnBoxChange);
+	initSolid();
+	showSaveOutcome();
 	loadCatalog();
 }
 

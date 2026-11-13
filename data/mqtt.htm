@@ -15,7 +15,7 @@
 				<input id='mqttHost' name='mqttHost' placeholder='Хост сервера' value='{{mqttHost}}'>
 			</label>
 			<label>Порт сервера
-				<input id='mqttPort' name='mqttPort' placeholder='Порт сервера' value='{{mqttPort}}'>
+				<input id='mqttPort' name='mqttPort' type='number' min='1' max='65535' placeholder='1883' value='{{mqttPort}}'>
 			</label>
 			<label>Логин
 				<input id='mqttLogin' name='mqttLogin' placeholder='Логин' value='{{mqttLogin}}'>

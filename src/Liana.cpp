@@ -28,6 +28,7 @@
 #include "ota.h"
 #include "hw_button.h"
 #include "hw_led.h"
+#include "restart_later.h"
 
 Timezone tz;
 
@@ -69,6 +70,7 @@ void loop() {
   otaLoop();
   events();
   buttonsLoop();
+  restartLoop();
 }
 
 unsigned int rng() {

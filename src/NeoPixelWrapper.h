@@ -1,5 +1,6 @@
 #ifndef NEOPIXELWRAPPER_H
 #define NEOPIXELWRAPPER_H
+#include <new>
 #include <NeoPixelAnimator.h>
 #include <NeoPixelBus.h>
 //https://github.com/Makuna/NeoPixelBus/issues/103
@@ -46,55 +47,28 @@ public:
     cleanup();
   }
 
-  void Begin(uint16_t type, uint16_t countPixels, uint8_t pin)
+  // Creates the driver for the given color order. Returns false when its pixel buffer could not be
+  // allocated: NeoPixelBus does not check its malloc() and Begin() would clear the buffer through
+  // a null pointer, so the buffer is checked between the constructor and Begin(). An unknown type
+  // creates no driver (the strip stays dark) and is not a failure.
+  bool Begin(uint16_t type, uint16_t countPixels, uint8_t pin)
   {
     cleanup();
     _type = (NeoPixelType)type;
 
+    bool ok = true;
     switch (_type) {
-
-      case NeoPixelType_Rgb:
-        _pRgb = new NeoPixelBus<NeoRgbFeature,NP_METHOD>(countPixels, pin);
-        _pRgb->Begin();
-        Serial.println("RGB");
-      break;
-
-      case NeoPixelType_Brg:
-        _pBrg = new NeoPixelBus<NeoBrgFeature,NP_METHOD>(countPixels, pin);
-        _pBrg->Begin();
-        Serial.println("BRG");
-      break;
-
-      case NeoPixelType_Bgr:
-        _pBgr = new NeoPixelBus<NeoBgrFeature,NP_METHOD>(countPixels, pin);
-        _pBgr->Begin();
-        Serial.println("BGR");
-      break;
-
-      case NeoPixelType_Grb:
-        _pGrb = new NeoPixelBus<NeoGrbFeature,NP_METHOD>(countPixels, pin);
-        _pGrb->Begin();
-        Serial.println("GRB");
-      break;
-
-      case NeoPixelType_Rbg:
-        _pRbg = new NeoPixelBus<NeoRbgFeature,NP_METHOD>(countPixels, pin);
-        _pRbg->Begin();
-        Serial.println("RBG");
-      break;
-
-      case NeoPixelType_Rgbw:
-        _pRgbw = new NeoPixelBus<NeoRgbwFeature,NP_METHOD>(countPixels, pin);
-        _pRgbw->Begin();
-        Serial.println("RGBW");
-      break;
-
-      case NeoPixelType_Grbw:
-        _pGrbw = new NeoPixelBus<NeoGrbwFeature,NP_METHOD>(countPixels, pin);
-        _pGrbw->Begin();
-        Serial.println("GRBW");
-      break;
+      case NeoPixelType_Rgb:  ok = start(_pRgb,  countPixels, pin, "RGB");  break;
+      case NeoPixelType_Brg:  ok = start(_pBrg,  countPixels, pin, "BRG");  break;
+      case NeoPixelType_Bgr:  ok = start(_pBgr,  countPixels, pin, "BGR");  break;
+      case NeoPixelType_Grb:  ok = start(_pGrb,  countPixels, pin, "GRB");  break;
+      case NeoPixelType_Rbg:  ok = start(_pRbg,  countPixels, pin, "RBG");  break;
+      case NeoPixelType_Rgbw: ok = start(_pRgbw, countPixels, pin, "RGBW"); break;
+      case NeoPixelType_Grbw: ok = start(_pGrbw, countPixels, pin, "GRBW"); break;
     }
+    // without a driver Show() and SetPixelColor() must not dereference the null pointer of the type
+    if (!ok) _type = NoDriver;
+    return ok;
   }
 
   void Show()
@@ -211,6 +185,23 @@ private:
   NeoPixelBus<NeoRbgFeature,NP_METHOD>*  _pRbg;
   NeoPixelBus<NeoRgbwFeature,NP_METHOD>* _pRgbw;
   NeoPixelBus<NeoGrbwFeature,NP_METHOD>* _pGrbw;
+
+  // a type no switch handles (within the value range of the enum): no driver, its buffer could not be allocated
+  static constexpr NeoPixelType NoDriver = (NeoPixelType)7;
+
+  template<typename T_BUS> static bool start(T_BUS*& bus, uint16_t countPixels, uint8_t pin, const char* name)
+  {
+    bus = new (std::nothrow) T_BUS(countPixels, pin);
+    if (bus == NULL || bus->Pixels() == NULL) {
+      delete bus;
+      bus = NULL;
+      Serial.printf("Not enough memory for the %s driver of %u LEDs\n", name, countPixels);
+      return false;
+    }
+    bus->Begin();
+    Serial.println(name);
+    return true;
+  }
 
   void cleanup()
   {

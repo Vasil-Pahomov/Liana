@@ -118,17 +118,31 @@ bool Settings::save() {
     doc["nightAnim"] = nightAnim;
     doc["nightBrightness"] = nightBrightness;
 
-    // the file is recreated, otherwise the new content could be appended to the old one
-    LIANA_FS.remove(CONFIG_FILE_NAME);
-    File file = LIANA_FS.open(CONFIG_FILE_NAME, "w");
+    // written to a temporary file that then replaces the config, so that a power loss or a full flash
+    // while writing leaves the previous config intact rather than a truncated one; a temporary file left
+    // by a power loss is simply overwritten by the next save
+    File file = LIANA_FS.open(CONFIG_TMP_FILE_NAME, "w");
     if (!file) {
         Serial.println(F("Failed to create config file"));
         return false;
     }
-    bool ok = serializeJson(doc, file) > 0;
+    size_t expected = measureJson(doc);
+    bool ok = serializeJson(doc, file) == expected;
     file.close();
-    if (!ok) Serial.println(F("Failed to write config file"));
-    return ok;
+    if (!ok) {
+        Serial.println(F("Failed to write config file"));
+        LIANA_FS.remove(CONFIG_TMP_FILE_NAME);
+        return false;
+    }
+
+    // LittleFS (lfs_rename, on both platforms) replaces an existing file atomically: afterwards there is
+    // either the old config or the new one. A failure here is a file system error, the old file stays.
+    if (!LIANA_FS.rename(CONFIG_TMP_FILE_NAME, CONFIG_FILE_NAME)) {
+        Serial.println(F("Failed to replace config file"));
+        LIANA_FS.remove(CONFIG_TMP_FILE_NAME);
+        return false;
+    }
+    return true;
 }
 
 int Settings::enabledAnimsCount() const { return enabledCount(disabledAnims, ANIM_COUNT); }

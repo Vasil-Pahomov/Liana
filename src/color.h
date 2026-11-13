@@ -99,4 +99,23 @@ struct Color
 #endif
 } ;
 
+// Parses "#RRGGBB" (the form colors have in the JSON API). Returns false and leaves `out` alone for anything else.
+inline bool colorFromHex(const char* s, Color& out)
+{
+    if (s == nullptr || s[0] != '#') return false;
+    uint32_t code = 0;
+    for (int i = 1; i <= 6; i++) {
+        char ch = s[i];
+        int digit;
+        if (ch >= '0' && ch <= '9') digit = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
+        else return false; // includes the end of a string that is too short
+        code = (code << 4) | (uint32_t)digit;
+    }
+    if (s[7] != '\0') return false;
+    out = Color(code);
+    return true;
+}
+
 #endif

@@ -63,6 +63,32 @@ void test_color_brightness_scales() {
     TEST_ASSERT_EQUAL_UINT8(0, d.b);
 }
 
+void test_color_from_hex_valid() {
+    Color c;
+    TEST_ASSERT_TRUE(colorFromHex("#123456", c));
+    TEST_ASSERT_EQUAL_UINT8(0x12, c.r);
+    TEST_ASSERT_EQUAL_UINT8(0x34, c.g);
+    TEST_ASSERT_EQUAL_UINT8(0x56, c.b);
+    TEST_ASSERT_TRUE(colorFromHex("#fFaB09", c));
+    TEST_ASSERT_EQUAL_UINT8(0xFF, c.r);
+    TEST_ASSERT_EQUAL_UINT8(0xAB, c.g);
+    TEST_ASSERT_EQUAL_UINT8(0x09, c.b);
+}
+
+void test_color_from_hex_invalid_keeps_color() {
+    Color c(1, 2, 3);
+    TEST_ASSERT_FALSE(colorFromHex(nullptr, c));
+    TEST_ASSERT_FALSE(colorFromHex("", c));
+    TEST_ASSERT_FALSE(colorFromHex("123456", c));
+    TEST_ASSERT_FALSE(colorFromHex("#12345", c));
+    TEST_ASSERT_FALSE(colorFromHex("#1234567", c));
+    TEST_ASSERT_FALSE(colorFromHex("#12345g", c));
+    TEST_ASSERT_FALSE(colorFromHex("#12 456", c));
+    TEST_ASSERT_EQUAL_UINT8(1, c.r);
+    TEST_ASSERT_EQUAL_UINT8(2, c.g);
+    TEST_ASSERT_EQUAL_UINT8(3, c.b);
+}
+
 void test_color_diff() {
     TEST_ASSERT_EQUAL_INT(0, Color(1, 2, 3).colorDiff(Color(1, 2, 3)));
     TEST_ASSERT_EQUAL_INT(255 * 3, Color(0, 0, 0).colorDiff(Color(255, 255, 255)));
@@ -225,6 +251,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_color_fade_saturates_at_zero);
     RUN_TEST(test_color_add_saturates_at_255);
     RUN_TEST(test_color_brightness_scales);
+    RUN_TEST(test_color_from_hex_valid);
+    RUN_TEST(test_color_from_hex_invalid_keeps_color);
     RUN_TEST(test_color_diff);
     RUN_TEST(test_palette_endpoints);
     RUN_TEST(test_palette_middle_is_second_color);

@@ -74,6 +74,35 @@ private:
     int boomWidth = 0;
 };
 
+// Input of the "solid color" effect. Kept by Anim rather than by the effect, so that it survives the effect:
+// whenever the effect is selected, it starts with the last color and switches.
+struct SolidParams {
+    Color color = Color(SOLID_DEFAULT_COLOR);
+    bool flicker = true; // "breathing" of the brightness along the strip, as in the static effect
+    bool sparks = true;  // random white sparks, as in the static effect
+};
+
+// The "solid color" effect is driven by the color wheel of the web page, so it's public.
+// The whole strip has one color; a new color is crossfaded in over SOLID_FADE_MS.
+class EffectSolid : public Effect {
+public:
+    void setUp() override;
+    void run() override;
+    // fade = false: the color and the flicker are there at once (the effect has just been created);
+    // fade = true: they are crossfaded in from what the strip shows now
+    void setParams(const SolidParams& p, bool fade);
+private:
+    Glow glow;
+    Color from;            // the color the current crossfade started with
+    Color to;              // the color it ends with: the one the user picked
+    int fadeFrame = 0;     // frames of the crossfade done, up to SOLID_FADE_FRAMES
+    int glowAmount = 0;    // how much of the flicker is mixed in, 0..255; follows the switch gradually
+    bool flicker = false;
+    bool sparks = false;
+
+    Color shown();         // the color of this frame
+};
+
 typedef Effect* (*EffectFactory)();
 
 struct EffectInfo {
@@ -106,6 +135,7 @@ Effect* createEffectFly();
 Effect* createEffectPulse();
 Effect* createEffectStatic();
 Effect* createEffectMagic();
+Effect* createEffectSolid();
 Effect* createEffectOTA();
 Effect* createEffectOff();
 

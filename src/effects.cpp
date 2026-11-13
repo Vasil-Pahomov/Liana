@@ -22,6 +22,7 @@ const EffectInfo EFFECTS[] = {
     { 8,                     "pulse",     "Пульс",     createEffectPulse,     false },
     { 9,                     "static",    "Статика",   createEffectStatic,    false },
     { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false },
+    { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false },
     { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false },
     { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false },
 };

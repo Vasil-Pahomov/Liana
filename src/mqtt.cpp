@@ -21,6 +21,7 @@ char mqttHost[100];
 
 unsigned long lastConnAttemptMs;
 #define MQTT_CONNECT_INTERVAL 10000
+#define MQTT_DEFAULT_PORT 1883 // used when the port is not set
 
 static bool startsWith(const char* s, const char* prefix) {
     return strncmp(s, prefix, strlen(prefix)) == 0;
@@ -58,14 +59,14 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
         }
     } else
     if (startsWith(cmd, "brightness up")) {
-        int bri = settings.brightness;
+        int bri = player.brightness();
         bri = bri ? bri * 2 : 1;
         player.setBrightness(bri > 255 ? 255 : bri);
-        Serial.printf("BRI=%d\n", settings.brightness);
+        Serial.printf("BRI=%d\n", player.brightness());
     } else
     if (startsWith(cmd, "brightness down")) {
-        player.setBrightness(settings.brightness / 2);
-        Serial.printf("BRI=%d\n", settings.brightness);
+        player.setBrightness(player.brightness() / 2);
+        Serial.printf("BRI=%d\n", player.brightness());
     }
     else {
         Serial.printf("MQTT command unknown: length=%d, payload=%s\r\n", length, cmd);
@@ -78,7 +79,7 @@ void mqttReconnect() {
     lastConnAttemptMs = millis();
 
     Serial.printf("Attempting MQTT connection to %s:%d, login=%s...",
-        settings.mqttHost.c_str(), settings.mqttPort, settings.mqttLogin.c_str());
+        settings.mqttHost.c_str(), settings.mqttPort > 0 ? settings.mqttPort : MQTT_DEFAULT_PORT, settings.mqttLogin.c_str());
 
     if (pubSubClient.connect(settings.mqttClientId.c_str(), settings.mqttLogin.c_str(), settings.mqttPass.c_str())) {
         Serial.println(F("connected"));
@@ -89,12 +90,24 @@ void mqttReconnect() {
     }
 }
 
-void mqttSetup() {
-    if (settings.mqttHost.length() > 0) {
-        strlcpy(mqttHost, settings.mqttHost.c_str(), sizeof(mqttHost));
-        pubSubClient.setServer(mqttHost, settings.mqttPort);
-        pubSubClient.setCallback(mqttCallback);
+void mqttApplySettings() {
+    // the client id, the credentials and the topic are used when connecting, so a new connection picks them up
+    if (pubSubClient.connected()) {
+        pubSubClient.disconnect();
+        Serial.println(F("MQTT disconnected"));
     }
+    if (settings.mqttHost.length() == 0) return; // MQTT is off, mqttRun() does nothing
+
+    // PubSubClient keeps the pointer, so the host lives in a buffer of its own rather than in a String
+    strlcpy(mqttHost, settings.mqttHost.c_str(), sizeof(mqttHost));
+    pubSubClient.setServer(mqttHost, settings.mqttPort > 0 ? settings.mqttPort : MQTT_DEFAULT_PORT);
+    pubSubClient.setCallback(mqttCallback);
+    // the next mqttRun() connects right away rather than after MQTT_CONNECT_INTERVAL
+    lastConnAttemptMs = millis() - MQTT_CONNECT_INTERVAL;
+}
+
+void mqttSetup() {
+    mqttApplySettings();
 }
 
 void mqttRun() {

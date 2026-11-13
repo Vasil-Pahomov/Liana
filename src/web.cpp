@@ -16,8 +16,15 @@ WebServer webServer(80);
 #include "ota.h"
 #include "api.h"
 #include "time_of_day.h"
+#include "player.h"
+#include "mqtt.h"
+#include "restart_later.h"
+#include "websocket.h"
 
 extern Timezone tz;
+
+//time for the redirect and the home page to load before a restart that applies the settings
+#define RESTART_DELAY_MS 3000
 
 static constexpr const char *redirectStr = "<script>window.location='/'</script>Not found. <a href='/'>Home</a>";
 
@@ -104,8 +111,9 @@ static String contentTypeFor(const String& path) {
 //serves a file from the file system; .htm files go through the template processor
 bool webFileRead(String path) {
   if (path.endsWith("/")) path += "index.htm";
-  //the config file holds the MQTT password, never serve it
-  if (path == CONFIG_FILE_NAME) return false;
+  //the config file holds the MQTT password, never serve it: neither its temporary copy (see Settings::save)
+  //nor a path the file system resolves to it ("//config.json", "/./config.json")
+  if (path.indexOf(CONFIG_FILE_NAME + 1) >= 0) return false;
 
   bool useTemplate = path.endsWith(".htm") || path.endsWith(".html");
   String contentType = contentTypeFor(path);
@@ -139,9 +147,29 @@ bool webFileRead(String path) {
   return true;
 }
 
-void webRedirectHomeWithRestartMessage() {
-  webServer.sendHeader("Cache-Control", " max-age=172800");
-  webServer.send(302, "text/html", "<script>window.location='/?restartmsg=block'</script>Not found. <a href='/'>Home</a>");
+//after a settings form: back to the home page, which shows the outcome (see SAVE_MESSAGES in main.js):
+//"ok" - saved and applied, "unsaved" - applied but not written to the flash,
+//"restart" - saved, no memory for the new strip at runtime, the unit restarts,
+//"restartold" - neither saved nor applied, the unit restarts with the old settings,
+//"nomem" - saved, but the strip does not fit in memory even at start, "nomemunsaved" - the same, not saved
+static void redirectHomeAfterSave(const char* outcome) {
+  webServer.sendHeader("Location", String("/?saved=") + outcome);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(303, "text/html", "<a href='/'>Home</a>");
+}
+
+//integer form field; a missing or empty field keeps the current value
+static int argInt(const char* name, int current) {
+  if (!webServer.hasArg(name)) return current;
+  String value = webServer.arg(name);
+  value.trim();
+  return value.length() > 0 ? value.toInt() : current;
+}
+
+//time of day form field "HH:MM"; a missing or unparsable field keeps the current value
+static int argTime(const char* name, int current) {
+  int t = parseTimeOfDay(webServer.arg(name).c_str());
+  return t >= 0 ? t : current;
 }
 
 static void sendJson(void (*fill)(JsonObject)) {
@@ -158,35 +186,63 @@ void webOnOTA(){
   webServer.send(200, "text/html", "OTA is beginning <a href='/'>Home</a>");
 }
 
+//the setup page: saved to the flash and applied to the running strip, no restart needed
 void webOnSetup() {
-  settings.leds = webServer.arg("leds").toInt();
-  settings.brightness = webServer.arg("brightness").toInt();
-  settings.neofeature = webServer.arg("neofeature").toInt();
-  settings.cycleSeconds = webServer.arg("cycleSeconds").toInt();
-  settings.nightEnabled = webServer.hasArg("nightEnabled");
-  //an unparsable time keeps the current value
-  int t = parseTimeOfDay(webServer.arg("nightStart").c_str());
-  if (t >= 0) settings.nightStart = t;
-  t = parseTimeOfDay(webServer.arg("nightEnd").c_str());
-  if (t >= 0) settings.nightEnd = t;
-  settings.nightAnim = webServer.arg("nightAnim").toInt();
-  settings.nightBrightness = webServer.arg("nightBrightness").toInt();
-  settings.save();
-  Serial.printf("Setup saved: leds=%d, brightness=%d, neofeature=%d, cycle=%ds, night=%d\n",
-    settings.leds, settings.brightness, settings.neofeature, settings.cycleSeconds, settings.nightEnabled);
-  webRedirectHomeWithRestartMessage();
+  Settings before = settings;
+  settings.leds = argInt("leds", settings.leds);
+  settings.brightness = argInt("brightness", settings.brightness);
+  settings.neofeature = argInt("neofeature", settings.neofeature);
+  settings.cycleSeconds = argInt("cycleSeconds", settings.cycleSeconds);
+  settings.nightEnabled = webServer.hasArg("nightEnabled"); //an unchecked checkbox is not sent at all
+  settings.nightStart = argTime("nightStart", settings.nightStart);
+  settings.nightEnd = argTime("nightEnd", settings.nightEnd);
+  settings.nightAnim = argInt("nightAnim", settings.nightAnim);
+  settings.nightBrightness = argInt("nightBrightness", settings.nightBrightness);
+  settings.validate();
+
+  bool saved = settings.save();
+  //fails only for lack of memory for the new strip (number of LEDs, color order)
+  Player::ApplyResult applied = player.applySettings(before);
+  if (restartPending()) {
+    //a save within RESTART_DELAY_MS of one that needed a restart (a double click, back and submit again):
+    //the engine was released for that restart, so failing again says nothing about this strip; a strip
+    //that fits now makes the restart unnecessary
+    if (applied == Player::APPLIED) cancelRestart();
+    else applied = Player::NEEDS_RESTART;
+  }
+  //the engine is stopped; after the restart it comes up with the saved settings, or the old ones if not saved
+  if (applied == Player::NEEDS_RESTART) restartLater(RESTART_DELAY_MS);
+  //applySettings() has notified before the restart was (un)scheduled; "restarting" in the state tells
+  //the other open pages that the stopped strip is not a lack of memory to report
+  wsNotify(-1);
+  Serial.printf("Setup %s: leds=%d, brightness=%d, neofeature=%d, cycle=%ds, night=%d, applied=%d\n",
+    saved ? "saved" : "NOT saved", settings.leds, settings.brightness, settings.neofeature,
+    settings.cycleSeconds, settings.nightEnabled, (int)applied);
+  const char* outcome;
+  switch (applied) {
+    case Player::NEEDS_RESTART: outcome = saved ? "restart" : "restartold"; break;
+    case Player::NO_MEMORY:     outcome = saved ? "nomem" : "nomemunsaved"; break;
+    default:                    outcome = saved ? "ok" : "unsaved"; break;
+  }
+  redirectHomeAfterSave(outcome);
 }
 
+//the MQTT page: saved to the flash, the client reconnects with the new settings
 void webOnMqttSettings() {
   settings.mqttHost = webServer.arg("mqttHost");
-  settings.mqttPort = webServer.arg("mqttPort").toInt();
+  settings.mqttHost.trim();
+  settings.mqttPort = webServer.arg("mqttPort").toInt(); //empty: the default port
   settings.mqttClientId = webServer.arg("mqttClientId");
   settings.mqttLogin = webServer.arg("mqttLogin");
   settings.mqttPass = webServer.arg("mqttPass");
   settings.mqttTopic = webServer.arg("mqttTopic");
-  settings.save();
-  Serial.printf("MQTT settings saved: host=%s, port=%d\n", settings.mqttHost.c_str(), settings.mqttPort);
-  webRedirectHomeWithRestartMessage();
+  settings.validate();
+
+  bool saved = settings.save();
+  mqttApplySettings();
+  Serial.printf("MQTT settings %s: host=%s, port=%d\n",
+    saved ? "saved" : "NOT saved", settings.mqttHost.c_str(), settings.mqttPort);
+  redirectHomeAfterSave(saved ? "ok" : "unsaved");
 }
 
 //diagnostics: local time as the night mode sees it

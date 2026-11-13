@@ -6,6 +6,7 @@
 // Runtime settings (number of LEDs, brightness, cycling interval, MQTT, night mode) live in settings.h / config.json.
 
 #define CONFIG_FILE_NAME "/config.json"
+#define CONFIG_TMP_FILE_NAME CONFIG_FILE_NAME ".tmp" // written first, then renamed over CONFIG_FILE_NAME
 
 // --------------
 // Hardware config
@@ -49,6 +50,41 @@
 // special animation indices (outside 0..ANIM_COUNT-1)
 #define ANIMATION_MAGIC_INDEX 100
 #define ANIMATION_OTA_INDEX 101
+#define ANIMATION_SOLID_INDEX 102
+
+// "solid color" effect: the color and the two switches come from the web page (see EffectSolid)
+#define SOLID_DEFAULT_COLOR 0xFF9020 // the color until the user picks one
+#define SOLID_FADE_MS 500 // crossfade time from one color to the next, and of the flicker when it is switched, ms
+// The clients are told about a new color or switch once nothing has changed for this long, ms: a finger moving
+// over the color wheel sends 10 colors a second, and a state broadcast for each of them would fill the TCP send
+// buffer of a client that has silently gone (it takes about 5 states) in half a second and then block loop()
+#define SOLID_NOTIFY_MS 300
+
+// While a web page is open it repeats {"cmd":"info"} every 5 s, and each one postpones automatic cycling.
+// The hold is never shorter than this, otherwise a short cycling interval would expire between two of them.
+#define WS_HOLD_MIN_MS 15000
+
+// WebSocket heartbeat: every client is pinged, and one that does not answer is disconnected. A client that has
+// silently gone (a phone out of WiFi range) otherwise stays connected for many minutes, and every state
+// broadcast blocks loop() for seconds once the TCP send buffer of such a client is full. Browsers answer pings
+// by themselves. A client is gone at most WS_PING_INTERVAL_MS + WS_PONG_MISSES * WS_PONG_TIMEOUT_MS after it
+// vanished; a page disconnected by mistake reconnects in a second (data/main.js). A client whose send buffer
+// has filled up before a ping could be written is dropped by LianaWsServer in src/websocket.cpp instead.
+#define WS_PING_INTERVAL_MS 5000
+#define WS_PONG_TIMEOUT_MS 2000 // must be shorter than WS_PING_INTERVAL_MS, or a missing pong is never noticed
+// Missed pongs in a row before the disconnect. Not 1: a single lost packet is retransmitted by TCP after
+// 2.5-3 s, which is later than WS_PONG_TIMEOUT_MS, and the second ping gives such a client another chance.
+#define WS_PONG_MISSES 2
+// ESP8266: a client that has not acknowledged a single byte for this long while a message is being written to it
+// is taken for gone and disconnected. loop() is blocked meanwhile, so the strip freezes for about this long,
+// once per such client. A live client acknowledges within a fraction of a second.
+#define WS_WRITE_TIMEOUT_MS 2000
+// Characters kept of one line of the HTTP request that opens a WebSocket; the rest of a longer line is dropped.
+// The headers that matter (Upgrade, Connection, Sec-WebSocket-*) are far shorter, a long one is a cookie.
+// See LianaWsServer::readHeaderLine() in src/websocket.cpp.
+#define WS_HEADER_LINE_MAX 512
+// Bytes of that request read from one client in one pass of loop(); a browser's whole request is shorter
+#define WS_HEADER_READ_MAX 1460
 
 // 0 - start animation, 255 - off
 #define POWERON_ANIMATION_ID 0
