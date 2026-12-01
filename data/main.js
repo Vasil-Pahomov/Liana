@@ -154,6 +154,9 @@ function applyState(s) {
 	updateSensors(s.on ? s.anim : null);
 	showSolid(s.on && s.anim === solidId);
 	if (s.solid) applySolidState(s.solid); // missing in older firmware
+	// the LED mapper app is filming the strip (anim is 103 then, which has no button); a banner of its own,
+	// #savemsg belongs to the messages below
+	byId('mapmsg').style.display = s.mapping ? '' : 'none';
 	showLedsState(s);
 }
 

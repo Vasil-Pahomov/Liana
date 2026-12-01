@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Liana Mapper</string>
+
+    <!-- What went wrong with something the user asked for outside the capture (core/MapperError.kt) -->
+    <string name="error_invalid_address">Enter an IPv4 address, like 192.168.4.1</string>
+    <string name="error_not_connected">Connect to the unit first</string>
+    <string name="error_no_model">No map yet: shoot at least two stations</string>
+    <string name="error_no_map_in_unit">There is no map stored in the unit</string>
+    <string name="error_map_cannot_be_stored">This unit cannot store a map (too little flash). The map is kept on the phone.</string>
+    <string name="error_map_too_large">The map does not fit into the free space of the unit</string>
+    <string name="error_map_led_count_mismatch">The map is for a different number of LEDs than the unit\'s garland</string>
+    <string name="error_unit_unreachable">The unit does not answer. Is the phone on its Wi-Fi?</string>
+    <string name="error_not_a_unit">This address is not a Liana unit with mapping. Update the firmware.</string>
+    <string name="error_unit_busy">The unit is busy (an update or another phone). Try again.</string>
+    <string name="error_unit_timeout">The unit did not answer in time</string>
+    <string name="error_unit_no_room">There is not enough room in the unit\'s memory for the map</string>
+    <string name="error_unit_rejected_file">The unit did not accept the map file</string>
+    <string name="error_unit_protocol">The unit gave an answer the app does not understand</string>
+    <string name="error_bad_map_file">The map in the unit is damaged or of an unknown version</string>
+    <string name="error_bad_session_file">This saved session cannot be read</string>
+    <string name="error_session_not_found">This saved session is gone</string>
+    <string name="error_storage">Could not write to the phone\'s storage</string>
+    <string name="error_nothing_to_export">Nothing to export yet</string>
+    <string name="error_internal">Something went wrong in the app</string>
+
+    <!-- Camera problems (CameraException reasons) -->
+    <string name="camera_error_no_permission">Allow the camera to shoot the garland</string>
+    <string name="camera_error_no_camera">This phone has no back camera</string>
+    <string name="camera_error_unavailable">The camera could not be started</string>
+    <string name="camera_error_no_frames">The camera sends no picture. Is another app using it?</string>
+    <string name="camera_error_closed">The camera was closed</string>
+
+    <!-- Offer to continue a saved session when connecting -->
+    <string name="resume_title">Continue the saved session?</string>
+    <string name="resume_body">The session of %1$s has %2$s. Continue it or start over?</string>
+    <string name="resume_continue">Continue</string>
+    <string name="resume_start_over">Start over</string>
+
+    <!-- The map in the unit and exports -->
+    <string name="map_uploading">Saving the map to the unit…</string>
+    <string name="map_uploaded">The map is saved in the unit</string>
+    <string name="map_downloading">Fetching the map from the unit…</string>
+    <string name="export_running">Exporting…</string>
+    <string name="export_done">Exported</string>
+
+    <!-- Autorun (debug launch for agents and CI) -->
+    <string name="autorun_title">Autorun</string>
+    <string name="autorun_progress">Station %1$d of %2$d</string>
+    <string name="autorun_step_starting">Starting the demo</string>
+    <string name="autorun_step_aiming">Waiting for a steady aim</string>
+    <string name="autorun_step_capturing">Shooting a station</string>
+    <string name="autorun_step_walking">Walking around the garland</string>
+    <string name="autorun_step_reconstructing">Computing the map</string>
+    <string name="autorun_step_done">Done</string>
+    <string name="autorun_step_failed">Failed</string>
+
+    <!-- Connect screen -->
+    <string name="connect_subtitle">A 3D map of your garland</string>
+    <string name="connect_units_header">Units on this Wi-Fi</string>
+    <string name="connect_searching">Searching…</string>
+    <string name="connect_no_units">No units found. Join the unit\'s Wi-Fi or enter its address below.</string>
+    <string name="connect_start">Start</string>
+    <string name="connect_view_stored_map">Stored map</string>
+    <string name="connect_access_point_title">Unit\'s access point</string>
+    <string name="connect_access_point_body">The phone is on the unit\'s own Wi-Fi, %1$s</string>
+    <string name="connect_manual_header">Connect by address</string>
+    <string name="connect_address_label">Unit\'s IP address</string>
+    <string name="connect_connect">Connect</string>
+    <string name="connect_demo">Demo (simulated garland)</string>
+    <string name="connect_demo_body">The whole process without a unit or a camera</string>
+    <string name="connect_sessions_header">Saved sessions</string>
+    <string name="connect_no_sessions">Nothing saved yet</string>
+    <!-- "150 of 150 placed": the count is of the LEDs, the word does not change with it -->
+    <string name="connect_session_placed" tools:ignore="PluralsCandidate">%1$d of %2$d placed</string>
+    <string name="connect_session_complete">Complete</string>
+    <string name="connect_session_unreadable">Cannot be read</string>
+    <string name="connect_session_delete">Delete session</string>
+    <string name="connect_delete_title">Delete this session?</string>
+    <string name="connect_delete_body">%1$s, %2$s will be deleted from the phone. This cannot be undone.</string>
+    <string name="connect_delete">Delete</string>
+    <string name="connect_cancel">Cancel</string>
+    <string name="connect_dismiss">OK</string>
+    <string name="connect_refresh">Search again</string>
+
+    <!-- Shared by the screens -->
+    <string name="screen_back">Back</string>
+    <string name="screen_ok">OK</string>
+    <string name="screen_cancel">Cancel</string>
+    <string name="screen_problem_title">Something went wrong</string>
+
+    <!-- Capture screen (ui/capture/CaptureScreen.kt); the components have their own strings_capture.xml -->
+    <string name="screen_capture_title_demo">Demo</string>
+    <string name="screen_capture_settings">Settings</string>
+    <string name="screen_capture_demo_picture">What the virtual camera sees</string>
+    <string name="screen_capture_demo_position">Virtual camera: %1$s</string>
+    <string name="screen_capture_walk_left" translatable="false">← %1$d°</string>
+    <string name="screen_capture_walk_right" translatable="false">%1$d° →</string>
+    <string name="screen_capture_walk_left_description">Walk %1$d° to the left around the garland</string>
+    <string name="screen_capture_walk_right_description">Walk %1$d° to the right around the garland</string>
+    <string name="screen_capture_open_map">Map</string>
+    <string name="screen_capture_open_map_description">Open the 3D map</string>
+    <string name="screen_capture_stations">Stations: %1$d</string>
+    <string name="screen_capture_placed">Placed %1$d/%2$d</string>
+    <string name="screen_capture_session_title">Session</string>
+    <string name="screen_capture_autorun_status" translatable="false">%1$s: %2$s · %3$s</string>
+    <string name="screen_capture_permission_title">The camera is needed</string>
+    <string name="screen_capture_permission_body">The app films the garland while it blinks and finds every LED in the pictures. The pictures stay on the phone.</string>
+    <string name="screen_capture_permission_denied">Camera access is off. Turn it on in the app settings: Permissions, Camera.</string>
+    <string name="screen_capture_permission_allow">Allow the camera</string>
+    <string name="screen_capture_permission_settings">Open settings</string>
+    <string name="screen_capture_camera_opening">Starting the camera…</string>
+    <string name="screen_capture_camera_retry">Try again</string>
+    <string name="screen_capture_camera_remedy_permission">Allow the camera in the app settings, then tap Try again</string>
+    <string name="screen_capture_camera_remedy_no_camera">Mapping needs a phone with a back camera. The demo works without one.</string>
+    <string name="screen_capture_camera_remedy_busy">Close other apps that use the camera, then tap Try again</string>
+    <string name="screen_capture_camera_remedy_closed">Tap Try again</string>
+    <string name="screen_capture_settings_title">Settings</string>
+    <string name="screen_capture_budget">Power supply limit</string>
+    <string name="screen_capture_budget_value">%1$.1f A</string>
+    <string name="screen_capture_budget_hint">The garland must not draw more than this with all its LEDs lit. LED level allowed: up to %1$d.</string>
+    <string name="screen_capture_level_auto">Automatic LED level</string>
+    <string name="screen_capture_level">LED level</string>
+    <string name="screen_capture_level_value">%1$d of %2$d</string>
+    <string name="screen_capture_level_hint">Lower the level if the garland flickers or restarts while shooting.</string>
+    <string name="screen_capture_pause">Pause shooting</string>
+    <string name="screen_capture_pause_hint">The garland goes back to its effect until you tap Resume.</string>
+    <string name="screen_capture_clear">Start over</string>
+    <string name="screen_capture_clear_title">Start over?</string>
+    <string name="screen_capture_clear_body">All stations are taken off the screen. The session saved on the phone stays, and the next station starts a new one.</string>
+    <string name="screen_capture_clear_confirm">Start over</string>
+    <string name="screen_capture_flash_title">Flashing light</string>
+    <string name="screen_capture_flash_body">While shooting, the whole garland flashes several times a second. If flashing light may be dangerous for you or for anyone who can see the garland (for example, with photosensitive epilepsy), do not go on.</string>
+    <string name="screen_capture_flash_accept">I understand</string>
+    <string name="screen_capture_flash_leave">Leave</string>
+
+    <!-- Viewer screen (ui/viewer/ViewerScreen.kt); the viewer itself has strings_viewer.xml -->
+    <string name="screen_viewer_title_live">Map</string>
+    <string name="screen_viewer_stored_in_unit">stored in the unit</string>
+    <string name="screen_viewer_phone_copy">copy on the phone</string>
+    <string name="screen_viewer_phone_copy_hint">The unit has no map: rewriting its file system erases it. This is the copy the phone kept when the map was last saved to the unit.</string>
+    <string name="screen_viewer_restore">Put the map back into the unit</string>
+    <string name="screen_viewer_accuracy">±%1$.1f%% · %2$s</string>
+    <string name="screen_viewer_continue">Shoot more</string>
+    <string name="screen_viewer_export">Export</string>
+    <string name="screen_viewer_export_json">Session (JSON)</string>
+    <string name="screen_viewer_export_csv">Map (CSV)</string>
+    <string name="screen_viewer_export_zip">Diagnostics (ZIP)</string>
+    <string name="screen_viewer_reset_view">Reset the view</string>
+    <string name="screen_viewer_loading">Loading the map…</string>
+    <string name="screen_viewer_no_model">No map yet: shoot at least two stations</string>
+    <string name="screen_viewer_tab_display">Display</string>
+    <string name="screen_viewer_tab_slice">Slice</string>
+    <string name="screen_viewer_wire">Wire</string>
+    <string name="screen_viewer_stations">Stations</string>
+    <string name="screen_viewer_hint">Tap a LED to see it. Drag to turn, pinch to zoom, double-tap to reset.</string>
+    <string name="screen_viewer_led_title">LED %1$d</string>
+    <string name="screen_viewer_led_previous">Previous LED</string>
+    <string name="screen_viewer_led_next">Next LED</string>
+    <string name="screen_viewer_led_close">Close</string>
+    <string name="screen_viewer_led_views">observations: %1$d</string>
+    <string name="screen_viewer_led_sigma">σ ±%1$.2f%% of height</string>
+    <string name="screen_viewer_led_position" translatable="false">x %1$.2f · y %2$.2f · z %3$.2f</string>
+    <string name="screen_viewer_led_light">Light it on the garland</string>
+    <string name="screen_viewer_slice_position">Position</string>
+    <string name="screen_viewer_slice_thickness">Thickness</string>
+    <string name="screen_viewer_percent" translatable="false">%1$d%%</string>
+    <string name="screen_viewer_slice_count">LEDs in the slice: %1$d</string>
+    <string name="screen_viewer_slice_light">Show on the garland</string>
+    <string name="screen_viewer_garland_not_ready">The garland cannot light LEDs now: it is not in the mapping mode, or it has another number of LEDs</string>
+    <string name="screen_viewer_save">Save the map to the unit</string>
+    <string name="screen_viewer_save_title">Save the map to the unit?</string>
+    <string name="screen_viewer_save_body">Effects that use the map will take this one. A map stored in the unit before is replaced; the phone keeps a copy.</string>
+    <string name="screen_viewer_save_confirm">Save</string>
+
+    <plurals name="stations_count">
+        <item quantity="one">%d station</item>
+        <item quantity="other">%d stations</item>
+    </plurals>
+    <plurals name="leds_count">
+        <item quantity="one">%d LED</item>
+        <item quantity="other">%d LEDs</item>
+    </plurals>
+</resources>

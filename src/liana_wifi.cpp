@@ -83,7 +83,13 @@ void wifiSetUp()
   persWM.begin();
 
   Serial.print("mDNS name: "); Serial.print(host); Serial.println(".local");
-  if (!MDNS.begin(host.c_str())) {
+  if (MDNS.begin(host.c_str())) {
+    //the LED mapper app finds the units by this service (docs/mapping.md 2.3): _liana._tcp, the instance
+    //name is the host name; ArduinoOTA.begin(), which restarts mDNS under the same name, keeps it
+    MDNS.addService("liana", "tcp", HTTP_PORT);
+    MDNS.addServiceTxt("liana", "tcp", "ws", String(WS_PORT).c_str());
+    MDNS.addServiceTxt("liana", "tcp", "api", String(MAP_API_VERSION).c_str());
+  } else {
     Serial.println("Error starting MDNS");
   }
 
@@ -92,8 +98,37 @@ void wifiSetUp()
   Serial.println("Wifi configured");
 }
 
+void wifiSetLowLatency(bool on)
+{
+  static bool active = false;
+  if (on == active) return; //a second "on" would save "no sleep" as the mode to return to
+  active = on;
+#if defined(ESP8266)
+  static WiFiSleepType_t saved = WIFI_MODEM_SLEEP;
+  if (on) {
+    saved = WiFi.getSleepMode();
+    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+  } else {
+    WiFi.setSleepMode(saved);
+  }
+#else
+  static wifi_ps_type_t saved = WIFI_PS_MIN_MODEM;
+  if (on) {
+    saved = WiFi.getSleep();
+    WiFi.setSleep(false);
+  } else {
+    WiFi.setSleep(saved);
+  }
+#endif
+}
+
 void wifiLoop()
 {
+#if defined(ESP8266)
+  //The ESP8266 responder answers queries only from here (the ESP32 one runs in a task of its own). Until now
+  //it worked as a side effect of ArduinoOTA.handle(), which calls it too.
+  MDNS.update();
+#endif
   persWM.handleWiFi();
   webServer.handleClient();
   wsRun();

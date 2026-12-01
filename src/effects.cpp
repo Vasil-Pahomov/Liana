@@ -24,6 +24,7 @@ const EffectInfo EFFECTS[] = {
     { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false },
     { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false },
     { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false },
+    { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false },
     { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false },
 };
 
@@ -38,5 +39,5 @@ const EffectInfo* findEffect(int id) {
 
 bool isValidAnimIndex(int animIndex)
 {
-    return animIndex != ANIMATION_OTA_INDEX && findEffect(animIndex) != nullptr;
+    return animIndex != ANIMATION_OTA_INDEX && animIndex != ANIMATION_MAP_INDEX && findEffect(animIndex) != nullptr;
 }

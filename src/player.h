@@ -19,6 +19,7 @@ struct PlayerState {
     bool nightActive;
     bool ledsOk;            // false when there was not enough memory for the strip and nothing plays
     SolidParams solid;      // color and switches of the "solid color" effect, whether it plays or not
+    bool mapping;           // the LED mapping mode is on (anim is ANIMATION_MAP_INDEX then)
 };
 
 // Owns "what is playing": the current effect and palette, the deadline of the next automatic change,
@@ -33,15 +34,40 @@ public:
     // automatic cycling and night mode; call from loop()
     void tick();
 
-    // explicit selection (any registered effect id, a palette index); keeps playing for a full interval
+    // explicit selection (any registered effect id but the mapping mode, a palette index); keeps playing for
+    // a full interval. Ends the mapping mode if it is on (reason "player"): the last explicit command wins.
     void select(int animId, int palInd);
+    // during the mapping mode the palette is only remembered for the effect that follows it
     void setPalette(int palInd);
     void turnOn();
     void turnOff();
     bool isOn() const;
 
-    // postpones the next automatic change by the given time
+    // postpones the next automatic change by the given time; the watchdog of the mapping mode is not touched
     void holdFor(unsigned long ms);
+
+    // --- LED mapping mode (docs/mapping.md): the "map" stub is the current effect, the engine draws nothing
+    // and the pixels are set with Anim::directFrame(). Who may send frames is the business of the caller
+    // (src/websocket.cpp); here is what plays before and after, and the watchdog. ---
+
+    // Enters the mode, remembering what was playing, and starts the watchdog; harmless when the mode is on
+    // already. Returns nullptr, or why the mode cannot begin: "ota" (a firmware update is running or awaited:
+    // the OTA effect is current), "nostrip" (no memory for the strip, or it is stopped until a restart),
+    // "dark" (the configured brightness is 0, so no level would light a LED).
+    const char* mapBegin();
+    // restarts the watchdog: the mode ends MAP_TIMEOUT_MS after the last call
+    void mapTouch();
+    // Leaves the mode: the effect that was playing returns (the night effect if the night has begun meanwhile,
+    // "off" if the strip was off), fading in from black. `reason` must be a string literal: "client",
+    // "timeout", "settings". Does nothing outside the mode.
+    void mapEnd(const char* reason);
+    bool mapping() const { return animInd == ANIMATION_MAP_INDEX; }
+    // The highest level of a frame, the configured brightness: a pixel is never brighter than solid white is
+    // at that brightness. It limits one pixel, not the current of the supply, which is the business of the app.
+    int mapMaxLevel() const;
+    // why the mode ended the last time: "client", "timeout", "settings", or "player" (another input selected
+    // an effect, switched the strip off or started OTA); "" if it has never been on
+    const char* mapEndReason() const { return lastMapEnd; }
 
     // runtime brightness (MQTT), not persisted: settings.brightness is applied again at the next start.
     // At night it changes the night brightness until the night is over.
@@ -71,6 +97,7 @@ public:
     // brightness and night brightness of the form take effect at once (replacing a brightness set by MQTT),
     // a new night window is checked at once, a new night effect replaces the old one if it is playing, and
     // a new cycling interval counts from now. `before` is a copy of the settings taken before the change.
+    // The LED mapping mode, if it is on, ends first (reason "settings").
     ApplyResult applySettings(const Settings& before);
 
     PlayerState state() const;
@@ -92,8 +119,16 @@ private:
     bool solidDirty = false;      // the solid color input has changed and the change has not been reported yet
     unsigned long solidChangedMs = 0;     // millis() of its last change
 
+    // Mapping mode. Its watchdog is not `deadline`: an open web page postpones that one every 5 s ("info"),
+    // and so do MQTT "duration=" and a new cycling interval, which would keep an abandoned mode on for ever.
+    unsigned long mapDeadline = 0;        // millis() when the mode ends unless mapTouch() comes first
+    int mapPrevAnim = ANIMATION_START_INDEX; // what was playing when the mode began
+    bool mapPrevNight = false;            // whether it was night then
+    const char* lastMapEnd = "";          // see mapEndReason()
+
     ChangeHandler changeHandler;
 
+    void start(int animId, int palInd);   // makes the effect current for a full interval, see select()
     void apply();                 // pushes animInd/paletteInd to the engine and notifies
     void notify();
     void setOutputBrightness(int brightness); // to the engine, without notifying

@@ -27,8 +27,22 @@ public:
     // changes the palette of the running effect, restarting it with a crossfade if the effect requires that
     void setPalette(int palInd);
 
-    // renders one frame once FRAME_MS has elapsed since the previous one
+    // renders one frame once FRAME_MS has elapsed since the previous one; nothing while the mapping mode is on
     void run();
+
+    // LED mapping mode (docs/mapping.md): on while the "map" stub is the current effect, that is from
+    // select(ANIMATION_MAP_INDEX), which also turns the strip dark, until the next select() or reconfigure().
+    bool directMode() const { return slots[cur].info != nullptr && slots[cur].info->id == ANIMATION_MAP_INDEX; }
+    // Shows a raw frame at once: LED i gets R = G = B = level when bit (i & 7) of mask[i >> 3] is set and is
+    // off otherwise. No gamma table and no global brightness, the caller limits the level. Returns false and
+    // leaves the strip alone outside the mapping mode, without a strip, or when the mask is shorter than
+    // one bit per LED.
+    bool directFrame(const uint8_t* mask, size_t maskLen, uint8_t level);
+    // how long after directFrame() has returned every LED has taken the frame, ms
+    int directShowMs() const;
+
+    // LEDs of the running strip, 0 without one
+    int leds() const { return ledsNum; }
 
     // output brightness 0..255, applied to every frame after the gamma correction; set by Player
     void setBrightness(int value);

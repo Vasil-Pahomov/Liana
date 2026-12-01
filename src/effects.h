@@ -120,7 +120,8 @@ extern const int EFFECT_COUNT;
 // nullptr when there is no effect with such id
 const EffectInfo* findEffect(int id);
 
-// true if the id denotes an effect the user may select (anything registered except OTA)
+// true if the id denotes an effect the user may select: anything registered except OTA and the mapping mode,
+// which are entered by their own commands (otaBegin(), Player::mapBegin())
 bool isValidAnimIndex(int animIndex);
 
 // factories, one per effect source file
@@ -137,6 +138,7 @@ Effect* createEffectStatic();
 Effect* createEffectMagic();
 Effect* createEffectSolid();
 Effect* createEffectOTA();
+Effect* createEffectMap();
 Effect* createEffectOff();
 
 #endif

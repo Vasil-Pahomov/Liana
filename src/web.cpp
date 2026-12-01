@@ -1,9 +1,11 @@
+#include "config.h"
 #if defined(ESP8266)
 #include <ESP8266WebServer.h>
-ESP8266WebServer webServer(80);
+ESP8266WebServer webServer(HTTP_PORT);
 #elif defined(ESP32)
 #include <WebServer.h>
-WebServer webServer(80);
+#include <lwip/sockets.h>
+WebServer webServer(HTTP_PORT);
 #else
 #error "Unsupported board class"
 #endif
@@ -11,7 +13,6 @@ WebServer webServer(80);
 #include <ArduinoJson.h>
 #include "fs_compat.h"
 #include "web.h"
-#include "config.h"
 #include "settings.h"
 #include "ota.h"
 #include "api.h"
@@ -20,6 +21,7 @@ WebServer webServer(80);
 #include "mqtt.h"
 #include "restart_later.h"
 #include "websocket.h"
+#include "ledmap.h"
 
 extern Timezone tz;
 
@@ -114,6 +116,9 @@ bool webFileRead(String path) {
   //the config file holds the MQTT password, never serve it: neither its temporary copy (see Settings::save)
   //nor a path the file system resolves to it ("//config.json", "/./config.json")
   if (path.indexOf(CONFIG_FILE_NAME + 1) >= 0) return false;
+  //the LED map goes out through GET /api/ledmap only, which never lets it be cached (this handler allows
+  //2 days); an upload that is being received is nobody's business
+  if (path.indexOf(LEDMAP_FILE_NAME + 1) >= 0 || path.indexOf(LEDMAP_TMP_FILE_NAME + 1) >= 0) return false;
 
   bool useTemplate = path.endsWith(".htm") || path.endsWith(".html");
   String contentType = contentTypeFor(path);
@@ -245,6 +250,108 @@ void webOnMqttSettings() {
   redirectHomeAfterSave(saved ? "ok" : "unsaved");
 }
 
+// --- the map of the LED mapper: GET / POST / DELETE /api/ledmap (docs/mapping.md 2.2) ---
+
+static void sendApiError(int code, const char* error) {
+  char body[32];
+  snprintf_P(body, sizeof(body), PSTR("{\"error\":\"%s\"}"), error);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(code, "application/json", body);
+}
+
+static void webOnLedmapGet() {
+  File file = ledmapStoredCount() > 0 ? LIANA_FS.open(LEDMAP_FILE_NAME, "r") : File();
+  if (!file) {
+    sendApiError(404, "nomap");
+    return;
+  }
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.streamFile(file, "application/octet-stream");
+  file.close();
+}
+
+static void webOnLedmapDelete() {
+  ledmapRemove();
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+//who is sending the map that is being received: tells the upload of this request from one whose request
+//never got to webOnLedmapPost() (the ESP32 server gives up on a form with too many fields after the file)
+static IPAddress mapUploadIp;
+static uint16_t mapUploadPort = 0;
+
+//A phone that leaves WiFi in the middle of an upload sends no FIN, and the server reads the file part in a
+//loop that only ends when the client is no longer connected: without this, loop() would never return and
+//the unit would hang until its power is cycled. With keep-alive probes the connection is dropped about
+//9 s after the last byte (5 s idle, then 2 probes 2 s apart) and the upload is aborted.
+static void keepUploadClientAlive() {
+#if defined(ESP8266)
+  webServer.client().keepAlive(5, 2, 2);
+#else
+  WiFiClient client = webServer.client(); //a copy that shares the socket
+  int on = 1, idle = 5, interval = 2, count = 2;
+  client.setSocketOption(SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+  client.setOption(TCP_KEEPIDLE, &idle);
+  client.setOption(TCP_KEEPINTVL, &interval);
+  client.setOption(TCP_KEEPCNT, &count);
+#endif
+}
+
+//Called by the web server for every piece of the file of POST /api/ledmap, while it reads the request.
+//All the file work is here, because for an upload that breaks off (UPLOAD_FILE_ABORTED) the server calls
+//nothing else: webOnLedmapPost() does not run and no response is sent.
+static void webOnLedmapUpload() {
+#if defined(ESP32)
+  //The ESP32 server also calls this for a body that is not multipart at all ("raw" mode: any POST to a URL
+  //that has an upload handler), and webServer.upload() refers to nothing then: `curl -d x` would crash the
+  //unit. The same test as the server makes to choose the mode.
+  if (!webServer.header("Content-Type").startsWith("multipart/")) return;
+#endif
+  HTTPUpload& up = webServer.upload();
+  switch (up.status) {
+    case UPLOAD_FILE_START:
+      mapUploadIp = webServer.client().remoteIP();
+      mapUploadPort = webServer.client().remotePort();
+      keepUploadClientAlive();
+      ledmapUploadBegin(up.name == "map");
+      break;
+    case UPLOAD_FILE_WRITE:
+      //The server (of both cores) knows two headers of a part, Content-Disposition and Content-Type, and
+      //takes the line after them for the empty one that ends the headers: a third header of the part (the
+      //Content-Length of OkHttp's MultipartBody) would put the real empty line in front of the file, which
+      //then fails the header check. docs/mapping.md 2.2 asks the clients for those two headers only.
+      ledmapUploadWrite(up.buf, up.currentSize);
+      break;
+    case UPLOAD_FILE_END:
+      ledmapUploadEnd();
+      break;
+    case UPLOAD_FILE_ABORTED:
+      ledmapUploadAbort();
+      break;
+  }
+}
+
+//runs after the whole request has been read; the file, if the request had one, is on the flash by now
+static void webOnLedmapPost() {
+  bool mine = mapUploadPort != 0 && mapUploadPort == webServer.client().remotePort()
+    && mapUploadIp == webServer.client().remoteIP();
+  mapUploadPort = 0;
+  if (!mine) ledmapUploadAbort(); //left by an earlier request; this one had no file part
+  int count = 0;
+  const char* error = ledmapUploadFinish(count);
+  if (error != nullptr) {
+    Serial.printf(PSTR("LED map upload failed: %s\n"), error);
+    sendApiError(strcmp(error, "size") == 0 ? 413 : strcmp(error, "space") == 0 ? 507 : 400, error);
+    return;
+  }
+  Serial.printf(PSTR("LED map stored: %d LEDs\n"), count);
+  char body[40];
+  snprintf_P(body, sizeof(body), PSTR("{\"ok\":true,\"count\":%d}"), count);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json", body);
+}
+
 //diagnostics: local time as the night mode sees it
 void webOnCurrentTime() {
   String resp = tz.dateTime();
@@ -268,6 +375,15 @@ void webSetup() {
   webServer.on("/time", HTTP_GET, webOnCurrentTime);
   webServer.on("/api/state", HTTP_GET, []() { sendJson(stateToJson); });
   webServer.on("/api/catalog", HTTP_GET, []() { sendJson(catalogToJson); });
+  webServer.on("/api/info", HTTP_GET, []() { sendJson(infoToJson); });
+  webServer.on("/api/ledmap", HTTP_GET, webOnLedmapGet);
+  webServer.on("/api/ledmap", HTTP_POST, webOnLedmapPost, webOnLedmapUpload);
+  webServer.on("/api/ledmap", HTTP_DELETE, webOnLedmapDelete);
+#if defined(ESP32)
+  //webOnLedmapUpload() needs it; the server keeps only the headers it is asked for
+  static const char* collected[] = { "Content-Type" };
+  webServer.collectHeaders(collected, 1);
+#endif
 
   webServer.begin();
   Serial.println("WebServer setuped");

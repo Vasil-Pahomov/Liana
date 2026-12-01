@@ -10,6 +10,7 @@
 #include "math.h"
 #include "hw_led.h"
 #include "timeutil.h"
+#include "map_codec.h"
 
 NeoPixelWrapper * strip;
 
@@ -222,6 +223,14 @@ void Anim::select(int effectId, int palInd)
     transitioning = (slots[1 - cur].effect != nullptr);
     transEndMs = millis() + TRANSITION_MS;
 
+    if (info->id == ANIMATION_MAP_INDEX) {
+        // Nothing fades into the mapping mode: run() stops drawing, so the outgoing effect would stay frozen on
+        // the strip (and in memory) until the first frame command. It goes at once and the strip turns dark.
+        dropEffect(slots[1 - cur]);
+        transitioning = false;
+        blank();
+    }
+
     if (effectId == ANIMATION_OFF_INDEX) {
         ledTurnOff();
     } else {
@@ -249,6 +258,9 @@ void Anim::run()
         return;
     }
     nextFrameMs = millis() + FRAME_MS;
+
+    // the pixels belong to directFrame(): a frame of the engine would wipe the pattern that is being filmed
+    if (directMode()) return;
 
     Slot& c = slots[cur];
     Slot& o = slots[1 - cur];
@@ -283,6 +295,34 @@ void Anim::run()
     }
 
     strip->Show();
+}
+
+bool Anim::directFrame(const uint8_t* mask, size_t maskLen, uint8_t level)
+{
+    // release() drops the effects, so a strip that is being reallocated (or failed to be) is not in the mode
+    if (!initialized || strip == nullptr || !directMode()) return false;
+    if (mask == nullptr || maskLen < mapMaskBytes(ledsNum)) return false;
+
+    const RgbColor lit(level, level, level);
+    const RgbColor dark(0);
+    for (int i = 0; i < ledsNum; i++) {
+        strip->SetPixelColor(i, mapMaskBit(mask, i) ? lit : dark);
+    }
+    // Not gated by CanShow(): it is false forever for a strip type without a driver. Show() itself waits for
+    // the previous frame where the driver needs that, and nothing else draws while the mode is on.
+    strip->Show();
+    return true;
+}
+
+int Anim::directShowMs() const
+{
+#if defined(ESP32)
+    // the RMT driver returns from Show() when the transmission has started and sends in the background
+    return mapFrameMs(ledsNum, (int)stripBytesPerLed(stripType));
+#else
+    // the UART driver returns from Show() when the frame is out, all but the last bytes in its FIFO (320 us)
+    return 1;
+#endif
 }
 
 void Anim::setMagicParams(byte ind, byte position, byte color, bool isBoom)

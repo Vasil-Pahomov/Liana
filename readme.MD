@@ -39,6 +39,19 @@
 
 Список эффектов и палитр прошивка отдаёт по адресу `GET /api/catalog`, текущее состояние - `GET /api/state`. Web-интерфейс строит кнопки из этого каталога и общается с модулем по WebSocket (порт 81) JSON-сообщениями, описание в `src/websocket.cpp`.
 
+## Трёхмерная карта гирлянды
+В каталоге `android/` лежит приложение-компаньон Liana Mapper для Android. Оно по WiFi показывает на гирлянде серии двоичных картинок, снимает их камерой телефона с нескольких точек вокруг гирлянды и вычисляет положение каждого светодиода в пространстве. Протокол, формат файла карты и алгоритмы описаны в [docs/mapping.md](docs/mapping.md).
+
+ВАЖНО: на железе это не проверялось - ни эта часть прошивки на модуле ESP, ни приложение на телефоне, ни съёмка настоящей гирлянды. Есть только сборка, тесты на хосте (`pio test -e native`) и моделирование.
+
+Что для этого умеет прошивка:
+1. Режим картографирования. Приложение включает его по WebSocket (порт 81) командой `{"cmd":"map","op":"begin"}` и дальше само задаёт, какие светодиоды горят (`frame`), продлевает режим (`hold`) и выключает его (`end`); все команды и ответы перечислены в `docs/mapping.md` и в `src/websocket.cpp`. Пока режим включён, эффекты не играют, а на главной странице висит сообщение "Идёт съёмка карты гирлянды". Режим заканчивается по команде приложения, через 15 секунд его молчания, при разрыве связи с ним, а также как только кто-то выберет эффект или выключит гирлянду (страница, MQTT, кнопка), запустит OTA или сохранит настройки на странице "Лента". После этого возвращается то, что играло до съёмки.
+1. Светодиоды в этом режиме горят белым без гамма-коррекции, каждый не ярче яркости, заданной на странице "Лента" (при яркости 0 режим не включается). Суммарный ток прошивка не ограничивает - это делает приложение, а картинки "горят все" и "горит половина" для блока питания тяжелее обычных эффектов.
+1. Хранение карты: `GET /api/ledmap` отдаёт файл карты, `POST /api/ledmap` принимает его (`multipart/form-data`, поле `map`), `DELETE /api/ledmap` удаляет. `GET /api/info` сообщает имя модуля, число светодиодов, яркость, порт WebSocket, есть ли карта и на сколько светодиодов хватит места. Карта лежит в файловой системе LittleFS (`/ledmap.bin`), поэтому загрузка образа файловой системы ("Upload Filesystem Image", `deploy.bat`) её стирает; приложение хранит свою копию. На ESP-01S (файловая система 64 КБ) места под карту нет: приложение работает, но карту в модуль не кладёт.
+1. Обнаружение: модуль объявляет mDNS-службу `_liana._tcp` (порт 80, TXT-записи `ws=81` и `api=1`), по ней приложение находит модули в сети. В режиме точки доступа адрес модуля - `192.168.4.1`.
+
+Эффектов, которые используют карту, пока нет: прошивка только хранит и отдаёт файл.
+
 ## Управление по MQTT
 Соединение с брокером MQTT настраивается через web-интерфейс. Liana работает только как клиент MQTT.
 Команды отправляются простым текстом. Ниже перечислены эти команды. Выражения в фигурных скобках **{XXX}** должны быть заменены на соответствующие значения
@@ -91,6 +104,19 @@ Both interactive animations work while the page is open: you leave them by selec
 Night mode: during the configured time (21:00 to 6:00 by default, to the minute) a single selected effect ("Stars" by default) plays with reduced brightness. It is enabled and configured on the "Strip" settings page; the time comes from NTP, the time zone is the `TIMEZONE_POSIX` build flag.
 
 The firmware lists its effects and palettes at `GET /api/catalog` and the current state at `GET /api/state`. The web interface builds its buttons from the catalog and talks to the unit over WebSocket (port 81) with JSON messages described in `src/websocket.cpp`.
+
+## 3D map of the garland
+The `android/` directory holds Liana Mapper, a companion app for Android. Over WiFi it shows series of binary patterns on the garland, films them with the phone camera from several points around the garland and computes the position of every LED in space. The protocol, the map file format and the algorithms are described in [docs/mapping.md](docs/mapping.md) (in Russian).
+
+IMPORTANT NOTE: none of this has been tested on hardware - neither this part of the firmware on an ESP board, nor the app on a phone, nor a capture of a real garland. There are only builds, host-side tests (`pio test -e native`) and simulation.
+
+What the firmware does for it:
+1. Mapping mode. The app enters it over WebSocket (port 81) with `{"cmd":"map","op":"begin"}`, then tells which LEDs are lit (`frame`), keeps the mode alive (`hold`) and leaves it (`end`); all commands and replies are listed in `docs/mapping.md` and in `src/websocket.cpp`. While the mode is on, no animation plays and the main web page shows a banner saying the garland is being mapped. The mode ends on the app's command, after 15 seconds of its silence, when the connection to it is lost, and also as soon as somebody selects an animation or switches the strip off (web page, MQTT, button), starts OTA or saves the "Strip" settings page. Whatever was playing before returns then.
+1. In this mode the LEDs are white without gamma correction, each one no brighter than the brightness set on the "Strip" settings page (with brightness 0 the mode does not start). The firmware does not limit the total current - the app does, and the "all on" and "half on" patterns are harder on a power supply than regular animations.
+1. Map storage: `GET /api/ledmap` returns the map file, `POST /api/ledmap` accepts it (`multipart/form-data`, field `map`), `DELETE /api/ledmap` removes it. `GET /api/info` tells the unit name, the number of LEDs, the brightness, the WebSocket port, whether a map is stored and how many LEDs there is room for. The map lives in the LittleFS file system (`/ledmap.bin`), so uploading the file system image ("Upload Filesystem Image", `deploy.bat`) erases it; the app keeps its own copy. ESP-01S (64 KB file system) has no room for a map: the app works, but does not store the map in the unit.
+1. Discovery: the unit announces the mDNS service `_liana._tcp` (port 80, TXT records `ws=81` and `api=1`), which is how the app finds units on the network. In access point mode the unit is at `192.168.4.1`.
+
+There are no animations that use the map yet: the firmware only stores the file and gives it back.
 
 ## MQTT operation
 MQTT broker connection is set up in web interface. Liana works as MQTT client only.

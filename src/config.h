@@ -51,6 +51,19 @@
 #define ANIMATION_MAGIC_INDEX 100
 #define ANIMATION_OTA_INDEX 101
 #define ANIMATION_SOLID_INDEX 102
+#define ANIMATION_MAP_INDEX 103 // LED mapping mode: the effect is a stub, see below
+
+// LED mapping mode (docs/mapping.md): the companion app shows binary patterns on the strip through the unit and
+// films them to find the position of every LED. It is entered and driven over WebSocket ({"cmd":"map"}),
+// never selected like an effect; while it is on, the engine draws nothing.
+// The mode ends by itself when its owner has sent no valid command for this long, ms: the app may crash or
+// walk out of WiFi range with the strip showing a pattern
+#define MAP_TIMEOUT_MS 15000
+// the map of LED positions the app stores in the unit (GET/POST/DELETE /api/ledmap)...
+#define LEDMAP_FILE_NAME "/ledmap.bin"
+// ...and the upload that is being received, renamed over the map once it is complete and valid
+#define LEDMAP_TMP_FILE_NAME "/ledmap.tmp"
+#define MAP_API_VERSION 1 // "api" of GET /api/info and of the mDNS service
 
 // "solid color" effect: the color and the two switches come from the web page (see EffectSolid)
 #define SOLID_DEFAULT_COLOR 0xFF9020 // the color until the user picks one
@@ -59,6 +72,9 @@
 // over the color wheel sends 10 colors a second, and a state broadcast for each of them would fill the TCP send
 // buffer of a client that has silently gone (it takes about 5 states) in half a second and then block loop()
 #define SOLID_NOTIFY_MS 300
+
+#define HTTP_PORT 80
+#define WS_PORT 81 // the web page (data/main.js) connects to this port; the mapper app reads it from /api/info
 
 // While a web page is open it repeats {"cmd":"info"} every 5 s, and each one postpones automatic cycling.
 // The hold is never shorter than this, otherwise a short cycling interval would expire between two of them.

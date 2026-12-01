@@ -62,6 +62,7 @@ PlayerState Player::state() const
     s.nightActive = nightActive;
     s.ledsOk = anim.ready();
     s.solid = anim.solidParams();
+    s.mapping = mapping();
     return s;
 }
 
@@ -91,6 +92,16 @@ void Player::select(int animId, int palInd)
 {
     if (findEffect(animId) == nullptr) return;
     if (palInd < 0 || palInd >= PALETTE_COUNT) return;
+    // the mapping mode is entered by mapBegin() only, which remembers what to return to
+    if (animId == ANIMATION_MAP_INDEX) return;
+    // Web page, MQTT, button and OTA need no code of their own to end the mapping mode: they all come here
+    // and the map effect is replaced like any other. Set before apply() notifies, the handler reads it.
+    if (mapping()) lastMapEnd = "player";
+    start(animId, palInd);
+}
+
+void Player::start(int animId, int palInd)
+{
     animInd = animId;
     paletteInd = palInd;
     //startup animation has a fixed, shorter duration
@@ -102,8 +113,65 @@ void Player::setPalette(int palInd)
 {
     if (palInd < 0 || palInd >= PALETTE_COUNT) return;
     paletteInd = palInd;
+    if (mapping()) {
+        // the palette means nothing to the mapping mode, and selecting its effect anew would turn the strip
+        // dark in the middle of a pattern; the effect that follows the mode gets the palette
+        notify();
+        return;
+    }
     deadline = millis() + settings.cycleMs();
     apply();
+}
+
+const char* Player::mapBegin()
+{
+    // an armed OTA shows its progress effect until the update arrives, so "current" covers "awaited" as well
+    if (animInd == ANIMATION_OTA_INDEX) return "ota";
+    if (!anim.ready()) return "nostrip";
+    if (settings.brightness <= 0) return "dark";
+
+    mapTouch();
+    if (!mapping()) {
+        mapPrevAnim = animInd;
+        mapPrevNight = nightActive;
+        animInd = ANIMATION_MAP_INDEX;
+        apply();
+    }
+    return nullptr;
+}
+
+void Player::mapTouch()
+{
+    mapDeadline = millis() + MAP_TIMEOUT_MS;
+}
+
+int Player::mapMaxLevel() const
+{
+    return settings.brightness;
+}
+
+void Player::mapEnd(const char* reason)
+{
+    if (!mapping()) return;
+
+    // What was playing returns, unless the night has begun or ended meanwhile: setNight() changes only the
+    // flag and the brightness during the mode, and the remembered effect would undo the switch of the effect.
+    // A night that has begun brings the night effect; one that has ended takes the night effect away, as
+    // setNight() does. The strip that was off stays off either way.
+    int next = mapPrevAnim;
+    if (next != ANIMATION_OFF_INDEX && nightActive != mapPrevNight) {
+        if (nightActive) {
+            next = settings.nightAnim;
+        } else if (next == settings.nightAnim) {
+            int other = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, next, arduinoRandom);
+            if (other >= 0) next = other;
+        }
+    }
+
+    lastMapEnd = reason; // before start() notifies, the handler reads it
+    Serial.printf(PSTR("Mapping ended: %s\n"), reason);
+    // the strip that was off returns to off; the palette is the current one: it may have been changed meanwhile
+    start(next, paletteInd);
 }
 
 void Player::turnOn()
@@ -133,6 +201,11 @@ void Player::setBrightness(int brightness)
 Player::ApplyResult Player::applySettings(const Settings& before)
 {
     ApplyResult result = APPLIED;
+
+    // The mapping mode does not survive a save of the strip settings: the number of LEDs and the brightness
+    // (the highest level) it told its owner at the start may be different now. Ended first, so that what was
+    // playing before it is what starts on the new strip, and the engine is never reallocated in the mode.
+    mapEnd("settings");
 
     // new buffers and a new strip driver, the current effect starts over on them;
     // an engine that failed to start is retried with whatever the form sent
@@ -266,6 +339,13 @@ void Player::tick()
     if (millis() - lastNightCheckMs >= NIGHT_CHECK_MS) {
         lastNightCheckMs = millis();
         nightModeUpdate();
+    }
+
+    // The mapping mode ends by its watchdog only, never by cycling. Checked before everything below that
+    // returns early or picks an effect: the strip that was off before the mode must return to off.
+    if (mapping()) {
+        if (timeReached(mapDeadline)) mapEnd("timeout");
+        return;
     }
 
     // the strip that is off or being updated never changes by itself
