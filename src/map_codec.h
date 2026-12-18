@@ -109,6 +109,29 @@ inline uint32_t lmapHeaderCount(const uint8_t* header, size_t len, uint32_t maxC
     return count;
 }
 
+// flags of the header, byte 5
+#define LMAP_FLAG_Z_UP 0x01   // +Z is up
+#define LMAP_FLAG_Z_AXIS 0x02 // the Z axis is the fitted axis of the garland; otherwise it goes through its centre
+
+// flags of a header that lmapHeaderCount() has accepted
+inline uint8_t lmapHeaderFlags(const uint8_t* header) {
+    return header[5];
+}
+
+// A record: i16 x, i16 y, i16 z (little-endian), u8 quality, u8 views. The coordinates are the canonical
+// ones times 32767: one scale on every axis, +Z up, the Z axis is the axis of the garland, the front faces -Y.
+#define LMAP_QUALITY_NONE 0 // the LED has no coordinates: they are zero and mean nothing
+
+// coordinate of a record: axis 0 is x, 1 is y, 2 is z
+inline int32_t lmapRecordCoord(const uint8_t* record, int axis) {
+    int32_t v = (int32_t)record[2 * axis] | ((int32_t)record[2 * axis + 1] << 8);
+    return v >= 32768 ? v - 65536 : v;
+}
+
+inline uint8_t lmapRecordQuality(const uint8_t* record) {
+    return record[6];
+}
+
 // A file system smaller than this has no room for the old map and the new one at once (esp01s: 64 KB with
 // two free blocks), so there the new map is written in place of the old one instead of next to it
 #define LMAP_SMALL_FS_BYTES (256UL * 1024UL)

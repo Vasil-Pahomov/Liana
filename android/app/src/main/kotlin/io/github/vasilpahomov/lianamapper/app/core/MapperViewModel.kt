@@ -17,13 +17,17 @@ import io.github.vasilpahomov.lianamapper.app.net.UnitDiscovery
 import io.github.vasilpahomov.lianamapper.app.net.WifiBinding
 import io.github.vasilpahomov.lianamapper.app.net.WifiLowLatencyLock
 import io.github.vasilpahomov.lianamapper.app.sensor.SensorGravitySource
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedMap
 import io.github.vasilpahomov.lianamapper.base.model.MappingSession
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.Reconstruction
 import io.github.vasilpahomov.lianamapper.base.model.ReconstructionInput
 import io.github.vasilpahomov.lianamapper.base.rig.MapperClock
 import io.github.vasilpahomov.lianamapper.base.rig.MapperLink
 import io.github.vasilpahomov.lianamapper.base.rig.MapperLinkException
+import io.github.vasilpahomov.lianamapper.capture.CaptureLog
+import io.github.vasilpahomov.lianamapper.capture.CapturePhase
 import io.github.vasilpahomov.lianamapper.capture.CaptureState
 import io.github.vasilpahomov.lianamapper.capture.MappingController
 import io.github.vasilpahomov.lianamapper.capture.SimulatedRig
@@ -105,6 +109,15 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
     val mode: StateFlow<SessionMode> = modeFlow.asStateFlow()
 
     private val controllerFlow = MutableStateFlow<MappingController?>(null)
+
+    private val sessionSeqFlow = MutableStateFlow(0L)
+
+    /**
+     * Counts the sessions started. A new session may come in the same [mode] as the one before (a second demo
+     * launched over the first), and what the capture screen hands every new session (the settings the user
+     * keeps: the current budget, the steadiness of the camera) has to tell the two apart.
+     */
+    val sessionSeq: StateFlow<Long> = sessionSeqFlow.asStateFlow()
 
     /** The session: phase, stations, model, guidance. An idle state when there is none. */
     val capture: StateFlow<CaptureState> = controllerFlow
@@ -252,6 +265,10 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
         /** whether the offer to continue a stored session has been looked for */
         var offerChecked = false
 
+        /** for the log: the last notice and phase written */
+        var loggedNoticeSeq = 0L
+        var loggedPhase: CapturePhase? = null
+
         var camera: AttachedCamera? = null
         var cameraJob: Job? = null
         var demoCameraAttached = false
@@ -398,10 +415,14 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
         CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job) + sessionDispatcher)
 
     private fun newSession(link: MapperLink, clock: MapperClock, address: String?, demo: DemoRig?, scope: CoroutineScope = newSessionScope()): Session {
-        val controller = MappingController(link, clock, AppGraph.decoders, AppGraph.analyzer, AppGraph.reconstructor, scope)
+        val controller = MappingController(
+            link, clock, AppGraph.decoders, AppGraph.analyzer, AppGraph.reconstructor, scope,
+            log = CaptureLog { Log.i(CAPTURE_LOG_TAG, it) },
+        )
         val session = Session(scope, link, controller, address, demo)
         current = session
         controllerFlow.value = controller
+        sessionSeqFlow.value++
         // the session object is the main thread's
         scope.launch(Dispatchers.Main.immediate) { controller.state.collect { onCaptureState(session, it) } }
         return session
@@ -434,6 +455,7 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun onCaptureState(session: Session, s: CaptureState) {
         if (current !== session) return
+        logCaptureState(session, s)
         s.device?.let { device ->
             if (session.demo == null) session.unit = device.name
             if (!session.offerChecked && s.params != null) {
@@ -443,6 +465,22 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (s.stations.isNotEmpty()) resumeOfferFlow.value = null
         persist(session, s)
+    }
+
+    /** The phase changes and the notices of a session in logcat, next to what the camera and the capture log. */
+    private fun logCaptureState(session: Session, s: CaptureState) {
+        if (s.phase != session.loggedPhase) {
+            session.loggedPhase = s.phase
+            Log.i(
+                CAPTURE_LOG_TAG,
+                "phase ${s.phase} level ${s.level}/${s.levelCap} budget ${s.currentBudgetA} A " +
+                    "motion ${s.motion} method ${s.method}",
+            )
+        }
+        if (s.noticeSeq != session.loggedNoticeSeq) {
+            session.loggedNoticeSeq = s.noticeSeq
+            s.notice?.let { Log.i(CAPTURE_LOG_TAG, "notice $it") }
+        }
     }
 
     /** Queues a save when the stations or their model changed since the last one; handles a session emptied. */
@@ -659,6 +697,19 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
     /** Fixes the LED level; null gives it back to the automatic calibration. */
     fun setLevelOverride(level: Int?) {
         current?.controller?.setLevelOverride(level)
+    }
+
+    /** How still the camera is held: how much motion a station forgives. Takes effect at the next station. */
+    fun setMotionTolerance(motion: MotionTolerance) {
+        current?.controller?.setMotionTolerance(motion)
+    }
+
+    /**
+     * How the views are reached: walking around the garland with the phone, or turning the object in front of a
+     * phone on a tripod. Takes effect at the next station.
+     */
+    fun setCaptureMethod(method: CaptureMethod) {
+        current?.controller?.setCaptureMethod(method)
     }
 
     /** Tries again after [CaptureState.phase] Failed, or re-enters the mapping mode after an interruption. */
@@ -1135,6 +1186,9 @@ class MapperViewModel(application: Application) : AndroidViewModel(application) 
     companion object {
         /** The logcat tag of the autorun line. */
         const val LOG_TAG = "LianaMapper"
+
+        /** what the session does, for diagnosing a phone in the field: `adb logcat -s LianaMapper.capture LianaMapper.cam` */
+        const val CAPTURE_LOG_TAG = "LianaMapper.capture"
 
         /** The level of a LED lit from the viewer when none is given: bright and well inside every budget. */
         const val DEFAULT_VIEWER_LEVEL = 48

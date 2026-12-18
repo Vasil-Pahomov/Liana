@@ -23,6 +23,15 @@ struct Palette
     }
 
     /**
+    * Get the color of the palette without interpolation: the range 0..255 is cut into numColors
+    * equal steps, one per color. 255 itself belongs to the last step.
+    */
+    Color getPalStep(byte level) {
+        int k = level*numColors/255;
+        return colors[k < numColors ? k : numColors-1];
+    }
+
+    /**
      * Gets the interpolated color with smooth cycling.
      * That is, color for i=0 is equal to color for i=1,
      * but between these values color go across all the palette.

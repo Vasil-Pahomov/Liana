@@ -4,6 +4,7 @@ import io.github.vasilpahomov.lianamapper.base.math.Mat3
 import io.github.vasilpahomov.lianamapper.base.math.Pose
 import io.github.vasilpahomov.lianamapper.base.math.Vec3
 import io.github.vasilpahomov.lianamapper.base.model.AxisFit
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedPoint
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
 import io.github.vasilpahomov.lianamapper.base.model.ReconStats
@@ -224,7 +225,9 @@ internal class Finish(
                 break
             }
         }
-        if (frame.spreadDeg > MAX_GRAVITY_SPREAD_DEG) warnings += ReconWarning.GRAVITY_INCONSISTENT
+        val turned = solver.attached.any { stations[it].turned }
+        val spreadLimit = if (turned) MAX_GRAVITY_SPREAD_TURNED_DEG else MAX_GRAVITY_SPREAD_DEG
+        if (frame.spreadDeg > spreadLimit) warnings += ReconWarning.GRAVITY_INCONSISTENT
 
         val seen = seenBy.count { it > 0 }
         val stats = ReconStats(
@@ -270,6 +273,7 @@ internal class Finish(
             warnings = warnings,
             medianParallaxDeg = parallax,
             seen = seen,
+            turned = BooleanArray(m) { stations[it].turned },
         )
         return Reconstruction(n, leds, poses, axisFit, stats, guidance)
     }
@@ -556,6 +560,18 @@ internal class Finish(
          * per station or 2 degrees fixed in the phone and still flags one station 6 degrees off the others.
          */
         const val MAX_GRAVITY_SPREAD_DEG = 5.0
+
+        /**
+         * [MAX_GRAVITY_SPREAD_DEG] when a registered station was shot with [CaptureMethod.TURN_OBJECT]. The phone
+         * then stands still and reports one "up" in its own frame; what the spread measures is the axis the
+         * object was turned about. A turntable tilted by beta from the vertical puts the "up" of the stations on
+         * a cone of half-angle beta around its axis: two stations dTheta apart differ by about
+         * 2 beta sin(dTheta / 2), twice the tilt across a ring, plus the offset of the accelerometer. The model
+         * does not suffer from it: the bundle adjustment has no gravity term and absorbs the tilt, and +Z, the
+         * mean of the cone, is within beta of the axis of the turntable (on it for a full ring), which is the
+         * axis of the object standing on it. Ten passes a turntable tilted by up to about 5 degrees.
+         */
+        const val MAX_GRAVITY_SPREAD_TURNED_DEG = 10.0
 
         /** without an axis to go around, a straight line between two LEDs is trusted across this many steps */
         const val MAX_LINEAR_GAP = 5

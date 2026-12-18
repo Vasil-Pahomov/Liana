@@ -74,7 +74,7 @@ fun CaptureStatsPanel(state: CaptureState, modifier: Modifier = Modifier, initia
             lastStationValue(state)?.let { StatRow(stringResource(R.string.capture_stats_last_station), it) }
 
             if (recon != null && ledCount > 0) {
-                ModelStats(recon, ledCount)
+                ModelStats(recon, ledCount, CaptureTexts.registeredStationTurned(state))
             } else {
                 Text(
                     stringResource(R.string.capture_stats_no_model),
@@ -128,8 +128,9 @@ private fun lastStationValue(state: CaptureState): String? = when (val last = st
     null -> state.stations.lastOrNull()?.summary?.ledsDecoded?.toString()
 }
 
+/** [objectTurned]: a station of the model was shot by turning the object, which words the gravity warning. */
 @Composable
-private fun ModelStats(recon: Reconstruction, ledCount: Int) {
+private fun ModelStats(recon: Reconstruction, ledCount: Int, objectTurned: Boolean) {
     val stats = recon.stats
     StatRow(stringResource(R.string.capture_stats_placed), stringResource(R.string.capture_stats_of_total, stats.placed, ledCount))
     StatusBar(stats, ledCount)
@@ -171,7 +172,11 @@ private fun ModelStats(recon: Reconstruction, ledCount: Int) {
     for (warning in stats.warnings) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-            Text(CaptureTexts.warning(warning).resolve(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            Text(
+                CaptureTexts.warning(warning, objectTurned).resolve(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }

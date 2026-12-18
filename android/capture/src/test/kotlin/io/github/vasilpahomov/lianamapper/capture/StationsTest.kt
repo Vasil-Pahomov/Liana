@@ -2,8 +2,13 @@ package io.github.vasilpahomov.lianamapper.capture
 
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
+import io.github.vasilpahomov.lianamapper.base.model.DecodeOptions
 import io.github.vasilpahomov.lianamapper.base.model.FrameVerdict
+import io.github.vasilpahomov.lianamapper.base.model.LedObservation
 import io.github.vasilpahomov.lianamapper.base.model.LedPattern
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
+import io.github.vasilpahomov.lianamapper.base.model.StationCapture
+import io.github.vasilpahomov.lianamapper.base.model.StationMeta
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.GravitySource
 import kotlinx.coroutines.delay
@@ -154,6 +159,72 @@ class StationsTest {
         val summary = assertIs<StationResult.Added>(done.lastStation).summary
         assertTrue(summary.phoneMoved)
         assertTrue(summary.gravitySpreadDeg > h.config.maxGravitySpreadDeg)
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
+
+    @Test
+    fun `the motion tolerance reaches the decoder of the next station and sets how much sway is forgiven`() = runTest {
+        // the phone sways 3 degrees at every station: too much for steady hands and for a tripod, nothing for a free hand
+        val h = Harness(this, SimRigConfig(gravitySpreadDeg = 3.0))
+        assertEquals(MotionTolerance.STEADY, h.state.motion)
+        h.aimed()
+        assertIs<StationResult.Added>(h.shoot())
+        h.controller.setMotionTolerance(MotionTolerance.HANDHELD)
+        h.await("hand-held") { it.motion == MotionTolerance.HANDHELD }
+        assertIs<StationResult.Added>(h.shoot())
+        h.controller.setMotionTolerance(MotionTolerance.TRIPOD)
+        h.await("tripod") { it.motion == MotionTolerance.TRIPOD }
+        assertIs<StationResult.Added>(h.shoot())
+        val modes = listOf(MotionTolerance.STEADY, MotionTolerance.HANDHELD, MotionTolerance.TRIPOD)
+        // the mode and nothing else of the options changes
+        assertEquals(modes.map { h.config.decodeOptions.copy(motion = it) }, h.decoders.optionsSeen)
+        val s = h.state
+        assertEquals(modes, s.stations.map { it.motion })
+        assertEquals(listOf(true, false, true), s.stations.map { it.summary.phoneMoved })
+        // the others keep the mode they were shot in when one is taken out
+        h.controller.removeStation(0)
+        val after = h.await("two stations") { it.stations.size == 2 }
+        assertEquals(modes.drop(1), after.stations.map { it.motion })
+        assertEquals(listOf(false, true), after.stations.map { it.summary.phoneMoved })
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
+
+    @Test
+    fun `a station keeps the motion tolerance it started with`() = runTest {
+        val h = Harness(this)
+        h.aimed()
+        h.controller.captureStation()
+        h.await("a station under way") { (it.progress?.framesDone ?: 0) >= 3 }
+        h.controller.setMotionTolerance(MotionTolerance.HANDHELD)
+        val done = h.await("the end of the station") { it.phase != CapturePhase.Capturing && it.lastStation != null }
+        assertIs<StationResult.Added>(done.lastStation)
+        assertEquals(MotionTolerance.HANDHELD, done.motion)
+        assertEquals(MotionTolerance.STEADY, h.decoders.optionsSeen.single().motion)
+        assertEquals(MotionTolerance.STEADY, done.stations.single().motion)
+        // the next one is shot hand-held
+        assertIs<StationResult.Added>(h.shoot())
+        assertEquals(MotionTolerance.HANDHELD, h.decoders.optionsSeen.last().motion)
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
+
+    @Test
+    fun `restored stations are judged as shot with steady hands`() = runTest {
+        val h = Harness(this, config = CaptureConfig(decodeOptions = DecodeOptions(motion = MotionTolerance.HANDHELD)))
+        // a session may start in another mode; the stations of a file say nothing of theirs
+        assertEquals(MotionTolerance.HANDHELD, h.state.motion)
+        val swaying = StationCapture(
+            id = 3,
+            observations = (0..9).map { LedObservation(it, 1.0 * it, 2.0) },
+            upInCamera = null,
+            meta = StationMeta(gravitySpreadDeg = 3.0),
+        )
+        h.controller.restore(listOf(swaying), h.garland.intrinsics, 24)
+        val s = h.await("the restored station") { it.stations.size == 1 }
+        assertNull(s.stations.single().motion)
+        assertTrue(s.stations.single().summary.phoneMoved)
         assertEquals(emptyList(), h.violations)
         h.controller.close()
     }

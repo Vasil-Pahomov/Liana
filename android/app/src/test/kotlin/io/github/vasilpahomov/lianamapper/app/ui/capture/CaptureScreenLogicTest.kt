@@ -3,6 +3,7 @@ package io.github.vasilpahomov.lianamapper.app.ui.capture
 import io.github.vasilpahomov.lianamapper.app.core.CameraStatus
 import io.github.vasilpahomov.lianamapper.app.ui.capture.CaptureFixtures.ready
 import io.github.vasilpahomov.lianamapper.app.ui.capture.CaptureFixtures.summary
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedObservation
 import io.github.vasilpahomov.lianamapper.base.model.StationCapture
 import io.github.vasilpahomov.lianamapper.base.model.StationMeta
@@ -47,6 +48,22 @@ class CaptureScreenLogicTest {
     }
 
     @Test
+    fun `the LEDs of the station are not shown while the object is turned`() {
+        // the object is turned after every station and nothing measures it: the dots would mark old places
+        val turned = StationRecord(
+            StationCapture(1, observations, null, meta = StationMeta(method = CaptureMethod.TURN_OBJECT)),
+            summary(1),
+        )
+        val state = ready(listOf(station(0, emptyList()), turned)).copy(lastStation = StationResult.Added(summary(1)))
+        assertNull(decodedToShow(state))
+        assertNull(decodedToShow(state.copy(method = CaptureMethod.TURN_OBJECT)))
+        // a station walked to, with the object to be turned from now on
+        val walked = state.copy(stations = listOf(station(0, emptyList()), station(1)))
+        assertSame(observations, decodedToShow(walked))
+        assertNull(decodedToShow(walked.copy(method = CaptureMethod.TURN_OBJECT)))
+    }
+
+    @Test
     fun `nothing is shown after a turn, a rejection, or outside aiming`() {
         val stations = listOf(station(0))
         val added = ready(stations).copy(lastStation = StationResult.Added(summary(0)))
@@ -83,6 +100,9 @@ class CaptureScreenLogicTest {
         assertEquals(NoticeTiming.SHORT, noticeTiming(moved))
         val reflections = CaptureNotice.StationFinished(StationResult.Added(summary(2, problems = listOf(StationProblem.REFLECTIONS))))
         assertEquals(NoticeTiming.SHORT, noticeTiming(reflections))
+        // a view that repeats an earlier one: the turn of the object or the step aside was forgotten
+        val repeated = CaptureNotice.StationFinished(StationResult.Added(summary(2, duplicateOf = 1)))
+        assertEquals(NoticeTiming.SHORT, noticeTiming(repeated))
         // the guidance card repeats a turned-down station; an exposure step comes while aiming, over the shutter
         assertEquals(NoticeTiming.SHORT, noticeTiming(CaptureNotice.StationFinished(StationResult.Rejected(StationRejection.UNUSABLE))))
         assertEquals(NoticeTiming.SHORT, noticeTiming(CaptureNotice.ExposureStepped(1)))
@@ -111,6 +131,18 @@ class CaptureScreenLogicTest {
         ) + InterruptReason.entries.map { CapturePhase.Interrupted(it) }) {
             assertFalse(demoWalkEnabled(phase, autorunRunning = false), "$phase")
         }
+    }
+
+    @Test
+    fun `the demo buttons turn the garland with the steps that walk the camera`() {
+        // walking: to the left first, a positive step to the right
+        val walking = demoSteps(turning = false)
+        assertEquals(listOf(-15, -5, 5, 15), walking)
+        // turning: the step that would walk the camera to the right turns the garland clockwise, its near side to
+        // the left, so those buttons come first; the steps passed on are the same ones
+        val turning = demoSteps(turning = true)
+        assertEquals(listOf(15, 5, -5, -15), turning)
+        assertEquals(walking.sorted(), turning.sorted())
     }
 
     @Test

@@ -11,6 +11,7 @@
 #include "hw_led.h"
 #include "timeutil.h"
 #include "map_codec.h"
+#include "ledmap.h"
 
 NeoPixelWrapper * strip;
 
@@ -52,7 +53,7 @@ static size_t stripBytesPerLed(int type) {
 // whether the engine for this strip leaves HEAP_RESERVE free; checked before a runtime reallocation,
 // so that the unit keeps working (or restarts on purpose) rather than running out of memory later
 static bool enoughHeapFor(int leds, int type) {
-    size_t total = (size_t)leds * (sizeof(byte) + 2 * (2 * sizeof(Color) + sizeof(int)))
+    size_t total = (size_t)leds * (sizeof(LedPos) + 2 * (2 * sizeof(Color) + sizeof(int)))
                  + STRIP_BUFFERS * (size_t)leds * stripBytesPerLed(type) + sizeof(NeoPixelWrapper);
     return freeHeap() >= total + HEAP_RESERVE;
 }
@@ -92,14 +93,11 @@ bool Anim::allocate(int leds, int type)
         return false;
     }
 
-    // height translation table (used by some effects to linearly align data across a NY tree assuming it's conic)
-    heightTable = new (std::nothrow) byte[leds];
-    if (heightTable == nullptr) {
+    // positions of the LEDs; filled below, once everything is there
+    geoPos = new (std::nothrow) LedPos[leds];
+    if (geoPos == nullptr) {
         release();
         return false;
-    }
-    for (int i = 0; i < leds; i++) {
-        heightTable[i] = (byte)floorf(255.0 * (1.0 - sqrtf(1.0 - (float)i / (float)leds)));
     }
 
     for (int s = 0; s < 2; s++) {
@@ -113,13 +111,46 @@ bool Anim::allocate(int leds, int type)
         }
         ctx.ledsNum = leds;
         ctx.palette = PALETTES[0].palette;
-        ctx.heightTable = heightTable;
+        ctx.geo = &geo;
     }
 
     ledsNum = leds;
     stripType = type;
+    loadGeometry();
     initialized = true;
     return true;
+}
+
+void Anim::loadGeometry()
+{
+    bool axisFitted = false;
+    const char* error = ledmapLoadGeometry(geoPos, ledsNum, axisFitted);
+    if (error != nullptr) {
+        // "nomap" is the usual case and says nothing new; anything else is a map that is there and not used
+        if (strcmp(error, "nomap") != 0) {
+            Serial.printf(PSTR("LED map not used: %s\n"), error);
+        }
+        geoFillCone(geoPos, ledsNum);
+    } else {
+        Serial.printf(PSTR("LED map loaded: %d LEDs\n"), ledsNum);
+    }
+    geoFinish(geo, geoPos, ledsNum, error == nullptr, axisFitted);
+}
+
+void Anim::reloadGeometry()
+{
+    if (!initialized) return;
+    // An effect that draws by the positions has made its own numbers of them in setUp() and must not go on
+    // with other ones. One that is fading out goes at once; the current one is the caller's to replace.
+    const EffectInfo* outgoing = slots[1 - cur].info;
+    if (outgoing != nullptr && outgoing->needsMap) cutTransition();
+    loadGeometry();
+}
+
+void Anim::cutTransition()
+{
+    dropEffect(slots[1 - cur]);
+    transitioning = false;
 }
 
 void Anim::release()
@@ -134,12 +165,13 @@ void Anim::release()
         ctx.tmp = nullptr;
         ctx.seq = nullptr;
         ctx.ledsNum = 0;
-        ctx.heightTable = nullptr;
+        ctx.geo = nullptr;
     }
     transitioning = false;
 
-    delete[] heightTable;
-    heightTable = nullptr;
+    delete[] geoPos;
+    geoPos = nullptr;
+    geo = LedGeometry();
 
     // NeoPixelBus waits in its destructor until the last frame has been sent
     delete strip;
@@ -226,8 +258,7 @@ void Anim::select(int effectId, int palInd)
     if (info->id == ANIMATION_MAP_INDEX) {
         // Nothing fades into the mapping mode: run() stops drawing, so the outgoing effect would stay frozen on
         // the strip (and in memory) until the first frame command. It goes at once and the strip turns dark.
-        dropEffect(slots[1 - cur]);
-        transitioning = false;
+        cutTransition();
         blank();
     }
 

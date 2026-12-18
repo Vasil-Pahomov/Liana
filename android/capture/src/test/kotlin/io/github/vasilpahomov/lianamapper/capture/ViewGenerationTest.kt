@@ -40,5 +40,10 @@ class ViewGenerationTest {
         assertTrue(state.value.levelSettled)
         views.moved()
         assertFalse(state.value.levelSettled)
+        // whether the spots stand as at the latest station is for the previews to say, whatever the view
+        state.value = state.value.copy(objectSettled = true, objectMoved = true)
+        views.moved()
+        assertFalse(state.value.objectSettled)
+        assertTrue(state.value.objectMoved)
     }
 }

@@ -2,11 +2,13 @@ package io.github.vasilpahomov.lianamapper.app.ui.capture
 
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AimHint
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.Guidance
 import io.github.vasilpahomov.lianamapper.base.model.PreviewStats
 import io.github.vasilpahomov.lianamapper.base.model.ReconStats
 import io.github.vasilpahomov.lianamapper.base.model.Reconstruction
 import io.github.vasilpahomov.lianamapper.base.model.StationCapture
+import io.github.vasilpahomov.lianamapper.base.model.StationMeta
 import io.github.vasilpahomov.lianamapper.base.model.StationPose
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.MappingParams
@@ -28,6 +30,7 @@ internal object CaptureFixtures {
         shared: Int = 80,
         problems: List<StationProblem> = emptyList(),
         moved: Boolean = false,
+        duplicateOf: Int? = null,
     ) = StationSummary(
         stationId = id,
         ledsDecoded = decoded,
@@ -39,9 +42,19 @@ internal object CaptureFixtures {
         gravitySpreadDeg = 0.4,
         driftPx = 0.2,
         headingChangeDeg = turnDeg,
+        duplicateOf = duplicateOf,
     )
 
-    fun record(id: Int, turnDeg: Double? = null) = StationRecord(StationCapture(id, emptyList(), null), summary(id, turnDeg))
+    /** [method]: how the station was shot (StationMeta.method). */
+    fun record(
+        id: Int,
+        turnDeg: Double? = null,
+        method: CaptureMethod = CaptureMethod.WALK_AROUND,
+        duplicateOf: Int? = null,
+    ) = StationRecord(
+        StationCapture(id, emptyList(), null, meta = StationMeta(method = method)),
+        summary(id, turnDeg, duplicateOf = duplicateOf),
+    )
 
     /** [azimuthDeg] null: not registered. */
     fun pose(id: Int, azimuthDeg: Double?) = StationPose(id, registered = azimuthDeg != null, azimuthDeg = azimuthDeg)

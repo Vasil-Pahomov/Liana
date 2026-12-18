@@ -98,6 +98,11 @@
     <string name="screen_capture_walk_right" translatable="false">%1$d° →</string>
     <string name="screen_capture_walk_left_description">Walk %1$d° to the left around the garland</string>
     <string name="screen_capture_walk_right_description">Walk %1$d° to the right around the garland</string>
+    <!-- the demo while the object is turned: the virtual garland turns in front of a fixed camera -->
+    <string name="screen_capture_turn_cw" translatable="false">↻ %1$d°</string>
+    <string name="screen_capture_turn_ccw" translatable="false">%1$d° ↺</string>
+    <string name="screen_capture_turn_cw_description">Turn the garland %1$d° clockwise (near side to the left)</string>
+    <string name="screen_capture_turn_ccw_description">Turn the garland %1$d° anticlockwise (near side to the right)</string>
     <string name="screen_capture_open_map">Map</string>
     <string name="screen_capture_open_map_description">Open the 3D map</string>
     <string name="screen_capture_stations">Stations: %1$d</string>
@@ -123,6 +128,17 @@
     <string name="screen_capture_level">LED level</string>
     <string name="screen_capture_level_value">%1$d of %2$d</string>
     <string name="screen_capture_level_hint">Lower the level if the garland flickers or restarts while shooting.</string>
+    <string name="screen_capture_method">Shooting method</string>
+    <string name="screen_capture_method_walk">Walk around</string>
+    <string name="screen_capture_method_turn">Turn the object</string>
+    <string name="screen_capture_method_walk_hint">The garland stays in place, and you walk around it with the phone.</string>
+    <string name="screen_capture_method_turn_hint">The phone stands on a tripod. Between stations turn the object as the hint says, mostly by 20–30° (marks on the stand help), and wait until it stops swaying. The hint asks to turn the object back before the cable twists more than half a turn.</string>
+    <string name="screen_capture_motion">Camera steadiness</string>
+    <string name="screen_capture_motion_tripod">Tripod</string>
+    <string name="screen_capture_motion_steady">Steady hands</string>
+    <string name="screen_capture_motion_handheld">Hand-held</string>
+    <string name="screen_capture_motion_hint">Hand-held checks the motion of the camera more gently and takes more frames again; Tripod notices the slightest knock. Applies from the next station.</string>
+    <string name="screen_capture_motion_turn_note">When the object is turned, the phone stands on a tripod: the Tripod checks apply.</string>
     <string name="screen_capture_pause">Pause shooting</string>
     <string name="screen_capture_pause_hint">The garland goes back to its effect until you tap Resume.</string>
     <string name="screen_capture_clear">Start over</string>

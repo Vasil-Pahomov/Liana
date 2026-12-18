@@ -20,6 +20,7 @@ struct PlayerState {
     bool ledsOk;            // false when there was not enough memory for the strip and nothing plays
     SolidParams solid;      // color and switches of the "solid color" effect, whether it plays or not
     bool mapping;           // the LED mapping mode is on (anim is ANIMATION_MAP_INDEX then)
+    bool mapUsable;         // the effects have the positions of the LEDs from the stored LED map
 };
 
 // Owns "what is playing": the current effect and palette, the deadline of the next automatic change,
@@ -36,7 +37,12 @@ public:
 
     // explicit selection (any registered effect id but the mapping mode, a palette index); keeps playing for
     // a full interval. Ends the mapping mode if it is on (reason "player"): the last explicit command wins.
-    void select(int animId, int palInd);
+    // An effect that is not available() is not selected: nothing changes. Returns whether the effect was selected.
+    bool select(int animId, int palInd);
+    // Whether the effect can play now: it is registered, and if it draws by the positions of the LEDs
+    // (EffectInfo::needsMap), the engine has them from the stored LED map. A map that has just been stored or
+    // removed counts from the next tick() or select().
+    bool available(int animId) const;
     // during the mapping mode the palette is only remembered for the effect that follows it
     void setPalette(int palInd);
     void turnOn();
@@ -126,7 +132,17 @@ private:
     bool mapPrevNight = false;            // whether it was night then
     const char* lastMapEnd = "";          // see mapEndReason()
 
+    unsigned geoVersion = 0;      // ledmapVersion() of the stored LED map the engine has read
+
     ChangeHandler changeHandler;
+
+    // Brings the engine in line with the stored LED map when that has been replaced or removed since the
+    // engine read it: the positions are read anew, and a current effect that needs the map starts over on
+    // them or, when there is no usable map any more, gives way to fallbackAnim(). Notifies if anything was read.
+    void syncGeometry();
+    // what plays in place of an effect that cannot: the night effect at night, otherwise a random effect
+    // of those enabled for cycling
+    int fallbackAnim() const;
 
     void start(int animId, int palInd);   // makes the effect current for a full interval, see select()
     void apply();                 // pushes animInd/paletteInd to the engine and notifies

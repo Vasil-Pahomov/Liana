@@ -3,6 +3,7 @@ package io.github.vasilpahomov.lianamapper.recon
 import io.github.vasilpahomov.lianamapper.base.math.CameraIntrinsics
 import io.github.vasilpahomov.lianamapper.base.math.Mat3
 import io.github.vasilpahomov.lianamapper.base.math.Vec3
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.StationCapture
 import kotlin.math.abs
 import kotlin.math.max
@@ -50,6 +51,8 @@ internal class Station(
     /** unit "up" in the camera frame; the top of the raw image when the station has no accelerometer data */
     val up: Vec3,
     val hasUp: Boolean,
+    /** shot with [CaptureMethod.TURN_OBJECT]: the phone stood still and the object was turned */
+    val turned: Boolean = false,
 ) {
     val size: Int get() = led.size
 
@@ -120,7 +123,8 @@ internal object Stations {
                 n++
             }
             val up = direction(cap.upInCamera)
-            stations += Station(index, cap.id, led, u, v, sigma, ambiguous, slot, up ?: IMAGE_TOP, up != null)
+            val turned = cap.meta.method == CaptureMethod.TURN_OBJECT
+            stations += Station(index, cap.id, led, u, v, sigma, ambiguous, slot, up ?: IMAGE_TOP, up != null, turned)
         }
         setWeights(stations)
         return stations

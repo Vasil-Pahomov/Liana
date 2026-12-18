@@ -39,7 +39,8 @@ static int mapFileCount(const char* path)
     File file = LIANA_FS.open(path, "r");
     if (!file) return 0;
     uint8_t header[LMAP_HEADER_SIZE];
-    int got = (int)file.read(header, sizeof(header)); // negative on a read error on ESP8266
+    // a failed read is a short count on both cores; the ESP32 one gives (size_t)-1 for a file that is not open
+    int got = (int)file.read(header, sizeof(header));
     size_t size = file.size();
     file.close();
     uint32_t count = lmapHeaderCount(header, got > 0 ? (size_t)got : 0, MAXLEDS);
@@ -67,6 +68,43 @@ static int maxUploadCount(bool& inPlace)
 int ledmapStoredCount()
 {
     return mapFileCount(LEDMAP_FILE_NAME);
+}
+
+// see ledmapVersion()
+static unsigned mapVersion = 0;
+
+unsigned ledmapVersion()
+{
+    return mapVersion;
+}
+
+// the stored map as the source of geoLoad(), which reads it front to back, twice
+struct MapFileSource {
+    File& file;
+    uint32_t at; // where the next read of the file starts
+
+    bool read(uint32_t offset, uint8_t* to, size_t len) {
+        if (offset != at && !file.seek(offset)) return false;
+        int got = (int)file.read(to, len); // short or negative when it failed, see mapFileCount()
+        at = offset + (got > 0 ? (uint32_t)got : 0);
+        return got == (int)len;
+    }
+};
+
+const char* ledmapLoadGeometry(LedPos* out, int leds, bool& axisFitted)
+{
+    axisFitted = false;
+    if (!LIANA_FS.exists(LEDMAP_FILE_NAME)) return "nomap";
+    File file = LIANA_FS.open(LEDMAP_FILE_NAME, "r");
+    if (!file) return "nomap";
+
+    // Not on the stack: this may run below a handler of WebSocket or MQTT (Player::select()), where less of
+    // it is left. Small, because the map is read rarely: at the start and when it has changed.
+    static uint8_t buf[8 * LMAP_RECORD_SIZE];
+    MapFileSource source = { file, 0 };
+    const char* error = geoLoad(source, (uint32_t)file.size(), out, leds, buf, sizeof(buf), axisFitted);
+    file.close();
+    return error;
 }
 
 LedmapInfo ledmapInfo()
@@ -103,7 +141,11 @@ static const char* uploadPath()
 static void uploadDiscard()
 {
     if (upload.file) upload.file.close();
-    if (upload.opened) LIANA_FS.remove(uploadPath());
+    if (upload.opened) {
+        LIANA_FS.remove(uploadPath());
+        // written in place, it was the file of the stored map for whoever read that meanwhile
+        if (upload.inPlace) mapVersion++;
+    }
     upload.opened = false;
 }
 
@@ -118,7 +160,10 @@ void ledmapRemove()
     uploadDiscard();
     upload.active = false;
     if (LIANA_FS.exists(LEDMAP_TMP_FILE_NAME)) LIANA_FS.remove(LEDMAP_TMP_FILE_NAME);
-    if (LIANA_FS.exists(LEDMAP_FILE_NAME)) LIANA_FS.remove(LEDMAP_FILE_NAME);
+    if (LIANA_FS.exists(LEDMAP_FILE_NAME)) {
+        LIANA_FS.remove(LEDMAP_FILE_NAME);
+        mapVersion++;
+    }
 }
 
 void ledmapUploadBegin(bool accepted)
@@ -147,7 +192,10 @@ void ledmapUploadBegin(bool accepted)
     }
     // Written in place, the new map needs the blocks of the old one, and they are free only once the old
     // file is gone: opening it for writing would keep them until the new content is committed.
-    if (upload.inPlace && LIANA_FS.exists(LEDMAP_FILE_NAME)) LIANA_FS.remove(LEDMAP_FILE_NAME);
+    if (upload.inPlace && LIANA_FS.exists(LEDMAP_FILE_NAME)) {
+        LIANA_FS.remove(LEDMAP_FILE_NAME);
+        mapVersion++; // the old map is gone whatever becomes of this upload
+    }
     upload.file = LIANA_FS.open(uploadPath(), "w");
     if (!upload.file) {
         upload.error = "space";
@@ -224,6 +272,7 @@ const char* ledmapUploadFinish(int& count)
         return error;
     }
     upload.opened = false; // it is the map now
+    mapVersion++;
     count = upload.count;
     return nullptr;
 }

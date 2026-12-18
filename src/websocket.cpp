@@ -140,7 +140,9 @@ LianaWsServer webSocket(WS_PORT);
 
 /* Messages are JSON objects.
  * Server -> client:  {"type":"state", "anim":N, "pal":N, "on":bool, "disabledAnims":mask, "disabledPals":mask, "brightness":N, "night":bool, "ledsOk":bool, "restarting":bool,
- *                     "mapping":bool, "solid":{"color":"#RRGGBB", "flicker":bool, "sparks":bool}}
+ *                     "mapping":bool, "mapUsable":bool, "solid":{"color":"#RRGGBB", "flicker":bool, "sparks":bool}}
+ *                    "mapUsable": the effects have the positions of the LEDs from the stored LED map; an effect with
+ *                    "needsMap" of /api/catalog can be selected only then, otherwise "set" with it changes nothing
  * Client -> server:  {"cmd":"info"}                                   - request the state; also postpones automatic cycling
  *                    {"cmd":"set", "anim":N, "pal":N}                  - select effect and palette (anim 255 = off)
  *                    {"cmd":"enable", "kind":"anim"|"pal", "index":N, "enabled":bool}
@@ -360,8 +362,9 @@ static void wsHandleCommand(uint8_t num, JsonObjectConst msg) {
       Serial.printf("WS set rejected: anim=%d, pal=%d\n", animId, palInd);
       return;
     }
-    player.select(animId, palInd);
-    wsHoldCycling(); // the first "info" after this may be 5 s away
+    // the first "info" after this may be 5 s away; a selection that was refused (an effect that needs the LED
+    // map) changes nothing, the time of the next automatic change included
+    if (player.select(animId, palInd)) wsHoldCycling();
 
   } else if (strcmp(cmd, "enable") == 0) {
     const char* kind = msg["kind"] | "";

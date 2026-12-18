@@ -6,26 +6,28 @@ void Effect::attach(const EffectContext& ctx) {
     seq = ctx.seq;
     ledsNum = ctx.ledsNum;
     palette = ctx.palette;
-    heightTransTable = ctx.heightTable;
+    geo = ctx.geo;
 }
 
 // Single source of truth for effect ids, names and UI labels. The UI builds its lists from /api/catalog.
+// The last two columns are restartOnPaletteChange and needsMap.
 const EffectInfo EFFECTS[] = {
-    { ANIMATION_START_INDEX, "start",     "Начальная", createEffectStart,     true  },
-    { 1,                     "run",       "Бег",       createEffectRun,       true  },
-    { 2,                     "pixiedust", "Пыльца",    createEffectPixieDust, true  },
-    { 3,                     "sparkr",    "Вспышки",   createEffectSparkr,    true  },
-    { 4,                     "randcyc",   "Мерцание",  createEffectRandCyc,   true  },
-    { 5,                     "stars",     "Звёзды",    createEffectStars,     false },
-    { 6,                     "spread",    "Полосы",    createEffectSpread,    false },
-    { 7,                     "fly",       "Полёт",     createEffectFly,       false },
-    { 8,                     "pulse",     "Пульс",     createEffectPulse,     false },
-    { 9,                     "static",    "Статика",   createEffectStatic,    false },
-    { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false },
-    { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false },
-    { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false },
-    { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false },
-    { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false },
+    { ANIMATION_START_INDEX, "start",     "Начальная", createEffectStart,     true,  false },
+    { 1,                     "run",       "Бег",       createEffectRun,       true,  false },
+    { 2,                     "pixiedust", "Пыльца",    createEffectPixieDust, true,  false },
+    { 3,                     "sparkr",    "Вспышки",   createEffectSparkr,    true,  false },
+    { 4,                     "randcyc",   "Мерцание",  createEffectRandCyc,   true,  false },
+    { 5,                     "stars",     "Звёзды",    createEffectStars,     false, false },
+    { 6,                     "spread",    "Полосы",    createEffectSpread,    false, false },
+    { 7,                     "fly",       "Полёт",     createEffectFly,       false, false },
+    { 8,                     "pulse",     "Пульс",     createEffectPulse,     false, false },
+    { 9,                     "static",    "Статика",   createEffectStatic,    false, false },
+    { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false, false },
+    { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false, false },
+    { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false, false },
+    { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false, false },
+    { ANIMATION_MAPTEST_INDEX, "maptest", "Проверка карты", createEffectMapTest, false, true },
+    { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false, false },
 };
 
 const int EFFECT_COUNT = sizeof(EFFECTS) / sizeof(EFFECTS[0]);

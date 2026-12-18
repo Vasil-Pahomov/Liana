@@ -33,6 +33,7 @@ void stateToJson(JsonObject obj)
     obj["ledsOk"] = s.ledsOk;
     obj["restarting"] = restartPending();
     obj["mapping"] = s.mapping;
+    obj["mapUsable"] = s.mapUsable;
     JsonObject solid = obj["solid"].to<JsonObject>();
     solid["color"] = colorToHex(s.solid.color);
     solid["flicker"] = s.solid.flicker;
@@ -52,9 +53,15 @@ static const char* effectKind(int id)
 
 void catalogToJson(JsonObject obj)
 {
+    // A unit that has no LED map and no room for one (esp01s: docs/mapping.md, section 2.2) never gets the
+    // positions of the LEDs. The effects that draw by them are left out there: nobody could ever select them.
+    LedmapInfo stored = ledmapInfo();
+    bool mapPossible = stored.present || stored.maxCount > 0;
+
     JsonArray effects = obj["effects"].to<JsonArray>();
     for (int i = 0; i < EFFECT_COUNT; i++) {
         const EffectInfo& info = EFFECTS[i];
+        if (info.needsMap && !mapPossible) continue;
         JsonObject e = effects.add<JsonObject>();
         e["id"] = info.id;
         e["name"] = info.name;
@@ -62,6 +69,8 @@ void catalogToJson(JsonObject obj)
         e["kind"] = effectKind(info.id);
         // regular effects except the start one take part in random cycling and can be excluded by the user
         e["cyclable"] = (info.id > ANIMATION_START_INDEX && info.id < ANIM_COUNT);
+        // can be selected only while "mapUsable" of the state is true
+        e["needsMap"] = info.needsMap;
     }
 
     JsonArray palettes = obj["palettes"].to<JsonArray>();
@@ -94,4 +103,7 @@ void infoToJson(JsonObject obj)
     map["present"] = info.present;
     map["count"] = info.count;
     map["maxCount"] = info.maxCount;
+    // the effects have the positions of the LEDs from the stored map: it is there, it is of this strip and
+    // it has coordinates (as "mapUsable" of the state)
+    map["usable"] = player.state().mapUsable;
 }

@@ -5,7 +5,9 @@ import io.github.vasilpahomov.lianamapper.app.R
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
 import io.github.vasilpahomov.lianamapper.base.model.AimHint
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.LinkFailure
@@ -53,6 +55,9 @@ object CaptureTexts {
     /** Preview hints that the automatic level is still dealing with while it has not settled. */
     private val LEVEL_HINTS = setOf(AimHint.NO_LEDS_VISIBLE, AimHint.FEW_LEDS_VISIBLE, AimHint.TOO_BRIGHT, AimHint.TOO_DIM)
 
+    /** The advice that sends a turned object to a new position: the walk to a new view, and the gap to fill. */
+    private val TURN_KINDS = WALK_KINDS + AdviceKind.STATION_NOT_REGISTERED
+
     /** The number the user sees for the station with [id]. */
     fun stationNumber(id: Int): Int = id + 1
 
@@ -75,8 +80,16 @@ object CaptureTexts {
     /**
      * The headline with its tone and the small lines under it. Priority of the headline: a failure or an
      * interruption (with what to do), connecting, shooting (with the progress), a changed LED count, a complete
-     * map, the camera, the aim hints, waiting for the level and the timing, a model being computed, and then the
-     * first advice of the model (or the advice for a session without one).
+     * map, the camera, the aim hints, waiting for the level and the timing, for a turned object to stop swaying,
+     * a model being computed, and then the first advice of the model (or the advice for a session without one),
+     * worded for the capture method of the moment ([CaptureState.method]).
+     *
+     * Two lines go by the stations rather than by the method of the moment: a complete map of a session with a
+     * station shot by turning the object ([anyStationTurned]) ends with the reminder to turn the object back to
+     * where it stood for the front station; and before the first station the instruction to put the phone on a
+     * tripod keeps the headline, with the wait for a still picture under it. Once the picture of a turned object
+     * has moved and come to rest again ([CaptureState.objectMoved], [CaptureState.objectSettled]), the headline
+     * says it may be shot, with the advice under it as the reminder of how far to turn.
      *
      * [cameraIssue]: what keeps the screen from attaching the camera. A session standing by without a camera
      * would otherwise say "waiting for the camera", with a spinner, while the camera has failed or the
@@ -98,18 +111,20 @@ object CaptureTexts {
         }
         ledCountChanged(state)?.let { return GuidanceTexts(it, GuidanceTone.PROBLEM) }
 
+        val method = state.method
         val advice = currentAdvice(state)
         val first = advice.first()
         val hints = actionableHints(state)
         val hint = hints.firstOrNull()
+        val complete = first.kind == AdviceKind.COMPLETE && !state.reconstructing
         var hintInHeadline = false
         var adviceInHeadline = false
         val headline: UiText
         val tone: GuidanceTone
         when {
             // a complete map makes aiming optional: "open it" is the thing to say, whatever the camera sees
-            first.kind == AdviceKind.COMPLETE && !state.reconstructing -> {
-                headline = advice(first)
+            complete -> {
+                headline = advice(first, method)
                 tone = GuidanceTone.DONE
                 adviceInHeadline = true
             }
@@ -140,13 +155,19 @@ object CaptureTexts {
                 headline = UiText.Res(R.string.capture_headline_syncing)
                 tone = GuidanceTone.WAIT
             }
+            // A turned object sways for a while: the shutter waits until its LEDs stay put (readyToCapture). Before
+            // the first station the phone may still be in the hand: putting it on a tripod keeps the headline.
+            method == CaptureMethod.TURN_OBJECT && !state.objectSettled && state.stations.isNotEmpty() -> {
+                headline = UiText.Res(R.string.capture_headline_swaying)
+                tone = GuidanceTone.WAIT
+            }
             // the advice of the previous model is stale: it was computed without the station just shot
             state.reconstructing -> {
                 headline = UiText.Res(R.string.capture_headline_updating)
                 tone = GuidanceTone.WAIT
             }
             else -> {
-                headline = advice(first)
+                headline = advice(first, method)
                 tone = GuidanceTone.ACTION
                 adviceInHeadline = true
             }
@@ -157,19 +178,52 @@ object CaptureTexts {
         val progress = walkProgress(state)
         val arrived = adviceInHeadline && tone == GuidanceTone.ACTION && first.kind in WALK_KINDS &&
             progress != null && progress.arrived
+        // Nothing measures the turn of an object, but the picture moved during this aim and is still again: most
+        // likely the object was turned and has stopped swaying. A hand in the picture moves it too, so the headline
+        // only says the shutter may go, and the advice stays under it as the reminder of how far to turn.
+        val turnDone = adviceInHeadline && tone == GuidanceTone.ACTION && method == CaptureMethod.TURN_OBJECT &&
+            first.kind in TURN_KINDS && state.objectSettled && state.objectMoved
 
         val details = ArrayList<UiText>()
+        if (turnDone) details += advice(first, method)
         (state.lastStation as? StationResult.Rejected)?.let { rejected(it) }?.let { details += it }
+        lastStationDuplicate(state)?.let { details += it }
         if (!arrived) progress?.let { details += walk(it) }
         if (!state.reconstructing) {
             if (adviceInHeadline) {
-                advice.getOrNull(1)?.let { details += advice(it) }
+                advice.getOrNull(1)?.let { details += advice(it, method) }
             } else {
-                details += UiText.Res(R.string.capture_next, listOf(advice(first)))
+                details += UiText.Res(R.string.capture_next, listOf(advice(first, method)))
             }
         }
+        // The front of the map is the side that faced the phone at the front station. The object goes back there at
+        // the end, not before the optional station of the advice above, which counts from where it stands now.
+        if (complete) returnToFront(state)?.let { details += it }
+        // the instruction to put the phone on a tripod has the headline; the shutter still waits for a still picture
+        val firstOnTripod = method == CaptureMethod.TURN_OBJECT && state.stations.isEmpty()
+        if (adviceInHeadline && firstOnTripod && !state.objectSettled) {
+            details += UiText.Res(R.string.capture_headline_swaying)
+        }
         for (h in hints) if (!(hintInHeadline && h == hint)) details += aimHint(h)
-        return GuidanceTexts(if (arrived) UiText.Res(R.string.capture_walk_arrived) else headline, tone, details)
+        val shown = when {
+            arrived -> UiText.Res(R.string.capture_walk_arrived)
+            turnDone -> UiText.Res(R.string.capture_turn_done)
+            else -> headline
+        }
+        return GuidanceTexts(shown, tone, details)
+    }
+
+    /**
+     * The reminder of a complete map to turn the object back to where it stood for the front station, when some
+     * station was shot by turning it ([anyStationTurned]), whatever the method of the moment; null otherwise. The
+     * front station is the first one the model registered (the canonical frame puts it at the front), and at a
+     * complete map every station is registered: the first of the list.
+     */
+    private fun returnToFront(state: CaptureState): UiText? {
+        if (!anyStationTurned(state)) return null
+        val registered = registeredStationIds(state)
+        val front = state.stations.firstOrNull { it.summary.stationId in registered } ?: state.stations.first()
+        return UiText.Res(R.string.capture_turn_return_front, listOf(stationNumber(front.summary.stationId)))
     }
 
     /**
@@ -199,6 +253,18 @@ object CaptureTexts {
         return UiText.Res(R.string.capture_headline_led_count, listOf(expected, actual))
     }
 
+    /**
+     * The station just added nearly repeats an earlier view ([StationSummary.duplicateOf]): the object or the phone
+     * is back where an earlier station was shot. Read from the list, which is summarised again when a station is
+     * removed; null when it is not there.
+     */
+    private fun lastStationDuplicate(state: CaptureState): UiText? {
+        val added = state.lastStation as? StationResult.Added ?: return null
+        val record = state.stations.lastOrNull { it.summary.stationId == added.summary.stationId } ?: return null
+        val earlier = record.summary.duplicateOf ?: return null
+        return duplicate(earlier, record.capture.meta.method)
+    }
+
     fun interruption(phase: CapturePhase.Interrupted): UiText = UiText.Res(
         when (phase.reason) {
             InterruptReason.PLAYER -> R.string.capture_interrupted_player
@@ -212,9 +278,15 @@ object CaptureTexts {
         },
     )
 
-    /** [advice] with its turn rounded to 5 degrees; a positive turn is to the right (counter-clockwise from above). */
-    fun advice(advice: Advice): UiText {
-        val degrees = advice.degrees
+    /**
+     * [advice] with its turn rounded to 5 degrees; a positive turn is to the right (counter-clockwise from above).
+     * With [CaptureMethod.TURN_OBJECT] the phone stays and the object is turned instead: see [turnAdvice].
+     */
+    fun advice(advice: Advice, method: CaptureMethod = CaptureMethod.WALK_AROUND): UiText {
+        if (method == CaptureMethod.TURN_OBJECT) return turnAdvice(advice)
+        // After a turned station the model counts the net turn of the object, which may be more than half a turn
+        // (see turnAdvice). Walking, the shorter way round reaches the same view.
+        val degrees = wrapDeg(advice.degrees)
         val rounded = roundDegrees(degrees)
         val right = degrees > 0.0
         return when (advice.kind) {
@@ -250,6 +322,55 @@ object CaptureTexts {
         }
     }
 
+    /**
+     * [advice] for a phone on a tripod and an object turned between stations. The camera going to the right around
+     * the object (a positive turn) is the object turned clockwise seen from above by as much: its side facing the
+     * phone goes to the left.
+     *
+     * After a turned station the model counts the net turn of the object, so that its cable twists by half a turn
+     * at most: a turn may then be more than half a turn, back past where the object started ("about 210 degrees
+     * anticlockwise"), and it is told as it is. A complete map is told as for a walk; the reminder to turn the
+     * object back comes under it (see [guidance]).
+     */
+    private fun turnAdvice(advice: Advice): UiText {
+        val rounded = roundDegrees(advice.degrees)
+        val clockwise = advice.degrees > 0.0
+        return when (advice.kind) {
+            AdviceKind.SHOOT_FIRST_STATION -> UiText.Res(R.string.capture_advice_turn_first)
+            AdviceKind.SHOOT_SECOND_STATION -> when {
+                rounded <= 0 -> UiText.Res(R.string.capture_advice_turn_second)
+                clockwise -> turn(R.string.capture_advice_turn_second_cw, rounded)
+                else -> turn(R.string.capture_advice_turn_second_ccw, rounded)
+            }
+            AdviceKind.MOVE_AROUND -> when {
+                rounded < 0 -> UiText.Res(R.string.capture_advice_turn_move)
+                rounded == 0 -> UiText.Res(R.string.capture_advice_turn_move_here)
+                clockwise -> turn(R.string.capture_advice_turn_move_cw, rounded)
+                else -> turn(R.string.capture_advice_turn_move_ccw, rounded)
+            }
+            AdviceKind.MORE_PARALLAX ->
+                if (rounded <= 0) {
+                    UiText.Res(R.string.capture_advice_turn_parallax)
+                } else {
+                    turn(R.string.capture_advice_turn_parallax_degrees, rounded)
+                }
+            AdviceKind.STATION_NOT_REGISTERED ->
+                if (advice.stationId < 0) {
+                    UiText.Res(R.string.capture_advice_turn_not_registered_any)
+                } else {
+                    UiText.Res(R.string.capture_advice_turn_not_registered, listOf(stationNumber(advice.stationId)))
+                }
+            AdviceKind.MODEL_UNRELIABLE -> UiText.Res(R.string.capture_advice_turn_unreliable)
+            AdviceKind.COMPLETE -> UiText.Res(R.string.capture_advice_complete)
+            // counted from where the object stands now, the latest station: it goes back to the front only at the end
+            AdviceKind.IMPROVE_ACCURACY -> when {
+                rounded <= 0 -> UiText.Res(R.string.capture_advice_improve)
+                clockwise -> turn(R.string.capture_advice_turn_improve_cw, rounded)
+                else -> turn(R.string.capture_advice_turn_improve_ccw, rounded)
+            }
+        }
+    }
+
     private fun turn(id: Int, degrees: Int): UiText = UiText.Res(id, listOf(degrees))
 
     fun aimHint(hint: AimHint): UiText = UiText.Res(
@@ -257,6 +378,7 @@ object CaptureTexts {
             AimHint.NO_LEDS_VISIBLE -> R.string.capture_hint_no_leds
             AimHint.FEW_LEDS_VISIBLE -> R.string.capture_hint_few_leds
             AimHint.DIM_THE_ROOM -> R.string.capture_hint_dim_room
+            AimHint.STRAY_LIGHT -> R.string.capture_hint_stray_light
             AimHint.TOO_BRIGHT -> R.string.capture_hint_too_bright
             AimHint.TOO_DIM -> R.string.capture_hint_too_dim
             AimHint.STEP_BACK -> R.string.capture_hint_step_back
@@ -265,12 +387,29 @@ object CaptureTexts {
         },
     )
 
-    /** What to do about [problem], as a sentence. */
-    fun problem(problem: StationProblem): UiText = UiText.Res(
+    /**
+     * What to do about [problem], as a sentence. A moved camera is told by [method] and [motion], how the station
+     * was shot ([StationResult.method], [StationResult.motion]): with the object turned in front of the phone, the
+     * object was still swaying or the tripod was touched; on a tripod the tripod was knocked; held steadily, the
+     * loosest setting is one way out; held freely, only a steadier hold is.
+     */
+    fun problem(
+        problem: StationProblem,
+        motion: MotionTolerance = MotionTolerance.STEADY,
+        method: CaptureMethod = CaptureMethod.WALK_AROUND,
+    ): UiText = UiText.Res(
         when (problem) {
             StationProblem.NO_LEDS_FOUND -> R.string.capture_problem_no_leds
             StationProblem.TOO_FEW_LEDS -> R.string.capture_problem_too_few
-            StationProblem.CAMERA_MOVED -> R.string.capture_problem_moved
+            StationProblem.CAMERA_MOVED -> if (method == CaptureMethod.TURN_OBJECT) {
+                R.string.capture_problem_moved_turn
+            } else {
+                when (motion) {
+                    MotionTolerance.TRIPOD -> R.string.capture_problem_moved_tripod
+                    MotionTolerance.STEADY -> R.string.capture_problem_moved
+                    MotionTolerance.HANDHELD -> R.string.capture_problem_moved_handheld
+                }
+            }
             StationProblem.FRAME_TIMING -> R.string.capture_problem_timing
             StationProblem.BRIGHT_BACKGROUND -> R.string.capture_problem_bright_background
             StationProblem.OVEREXPOSED -> R.string.capture_problem_overexposed
@@ -280,12 +419,15 @@ object CaptureTexts {
         },
     )
 
-    /** [problem] in two or three words, for the list of stations. */
-    fun problemShort(problem: StationProblem): UiText = UiText.Res(
+    /** [problem] in two or three words, for the list of stations; [method]: how the station was shot. */
+    fun problemShort(problem: StationProblem, method: CaptureMethod = CaptureMethod.WALK_AROUND): UiText = UiText.Res(
         when (problem) {
             StationProblem.NO_LEDS_FOUND -> R.string.capture_problem_short_no_leds
             StationProblem.TOO_FEW_LEDS -> R.string.capture_problem_short_too_few
-            StationProblem.CAMERA_MOVED -> R.string.capture_problem_short_moved
+            StationProblem.CAMERA_MOVED -> when (method) {
+                CaptureMethod.WALK_AROUND -> R.string.capture_problem_short_moved
+                CaptureMethod.TURN_OBJECT -> R.string.capture_problem_short_moved_turn
+            }
             StationProblem.FRAME_TIMING -> R.string.capture_problem_short_timing
             StationProblem.BRIGHT_BACKGROUND -> R.string.capture_problem_short_bright_background
             StationProblem.OVEREXPOSED -> R.string.capture_problem_short_overexposed
@@ -310,14 +452,43 @@ object CaptureTexts {
         },
     )
 
-    fun warning(warning: ReconWarning): UiText = UiText.Res(
+    /**
+     * What to do about [warning]. [objectTurned]: some station the model registered was shot by turning the object
+     * ([registeredStationTurned]); a disagreeing "up" is then the axis the object was turned about, not the hold of
+     * the phone, and only removing the stations shot on the tilted stand clears it.
+     */
+    fun warning(warning: ReconWarning, objectTurned: Boolean = false): UiText = UiText.Res(
         when (warning) {
             ReconWarning.HIGH_RESIDUAL -> R.string.capture_warning_high_residual
             ReconWarning.MANY_REJECTED -> R.string.capture_warning_many_rejected
             ReconWarning.WEAK_STATION -> R.string.capture_warning_weak_station
-            ReconWarning.GRAVITY_INCONSISTENT -> R.string.capture_warning_gravity
+            ReconWarning.GRAVITY_INCONSISTENT ->
+                if (objectTurned) R.string.capture_warning_gravity_turn else R.string.capture_warning_gravity
         },
     )
+
+    /**
+     * Some station of [state] the model ([CaptureState.reconstruction]) registered was shot by turning the object
+     * in front of the phone (StationMeta.method): the test of the reconstruction for the looser limit on the
+     * spread of "up" (mapping.md 7, p. 7), which words [warning]. False without a model.
+     */
+    fun registeredStationTurned(state: CaptureState): Boolean {
+        val registered = registeredStationIds(state)
+        return state.stations.any {
+            it.capture.meta.method == CaptureMethod.TURN_OBJECT && it.summary.stationId in registered
+        }
+    }
+
+    /**
+     * Some station of [state] was shot by turning the object in front of the phone (StationMeta.method), whether
+     * or not the model registered it: the object may stand turned from where it was for the front station.
+     */
+    fun anyStationTurned(state: CaptureState): Boolean =
+        state.stations.any { it.capture.meta.method == CaptureMethod.TURN_OBJECT }
+
+    /** The ids of the stations the model of [state] registered; empty without a model. */
+    private fun registeredStationIds(state: CaptureState): Set<Int> =
+        state.reconstruction?.stations?.filter { it.registered }?.mapTo(HashSet<Int>()) { it.stationId }.orEmpty()
 
     /** [detail] matters only for REFUSED, where the unit names its reason ("ota", "nostrip", "dark"). */
     fun linkFailure(failure: LinkFailure, detail: String): UiText = UiText.Res(
@@ -357,30 +528,60 @@ object CaptureTexts {
         is CaptureNotice.InternalError -> UiText.Res(R.string.capture_notice_internal)
     }
 
-    /** How a station ended, for the snackbar and the guidance card; null for a cancelled one (the user did it). */
+    /**
+     * How a station ended, for the snackbar and the guidance card; null for a cancelled one (the user did it).
+     * Worded by how the station was shot, see [problem]: walking around with steady hands when that is not known.
+     */
     fun stationResult(result: StationResult): UiText? = when (result) {
-        is StationResult.Added -> added(result.summary)
+        is StationResult.Added ->
+            added(result.summary, result.motion ?: MotionTolerance.STEADY, result.method ?: CaptureMethod.WALK_AROUND)
         is StationResult.Rejected -> rejected(result)
     }
 
-    private fun added(summary: StationSummary): UiText {
+    /**
+     * The note on a station that shows nearly the same view as station [earlierId] ([StationSummary.duplicateOf]):
+     * shot by [method] TURN_OBJECT, the object is to be turned to a position not shot yet; walking around, the
+     * phone is to go to one side.
+     */
+    fun duplicate(earlierId: Int, method: CaptureMethod): UiText = UiText.Res(
+        when (method) {
+            CaptureMethod.WALK_AROUND -> R.string.capture_duplicate_walk
+            CaptureMethod.TURN_OBJECT -> R.string.capture_duplicate_turn
+        },
+        listOf(stationNumber(earlierId)),
+    )
+
+    private fun added(summary: StationSummary, motion: MotionTolerance, method: CaptureMethod): UiText {
         val text = UiText.Plural(
             R.plurals.capture_notice_added,
             summary.newLeds,
             listOf(stationNumber(summary.stationId), summary.newLeds, summary.sharedWithEarlier),
         )
-        // usable, but something to do better next time; the decoder's own complaint first
-        val advice = summary.problems.firstOrNull()?.let(::problem)
-            ?: if (summary.phoneMoved) problem(StationProblem.CAMERA_MOVED) else null
+        // usable, but something to do better next time. A repeated view adds nothing, so it comes first, then the
+        // decoder's own complaint. The sway of the accelerometer is only advice: the decoder took the frames, so it
+        // is not told as a moved camera.
+        val advice = summary.duplicateOf?.let { duplicate(it, method) }
+            ?: summary.problems.firstOrNull()?.let { problem(it, motion, method) }
+            ?: if (summary.phoneMoved) shaken(method) else null
         return if (advice == null) text else UiText.Res(R.string.capture_two_sentences, listOf(text, advice))
     }
 
+    /** The accelerometer swayed during a station: the phone in the hand, or the tripod of a turned object. */
+    private fun shaken(method: CaptureMethod): UiText = UiText.Res(
+        when (method) {
+            CaptureMethod.WALK_AROUND -> R.string.capture_problem_shaken
+            CaptureMethod.TURN_OBJECT -> R.string.capture_problem_shaken_tripod
+        },
+    )
+
     private fun rejected(result: StationResult.Rejected): UiText? {
         if (result.reason == StationRejection.CANCELLED) return null
+        val motion = result.motion ?: MotionTolerance.STEADY
+        val method = result.method ?: CaptureMethod.WALK_AROUND
         val problem = result.problems.firstOrNull()
         // for a station the decoder gave up on, its complaint says more than the verdict
         val why = if (problem != null && (result.reason == StationRejection.UNUSABLE || result.reason == StationRejection.ABORTED)) {
-            problem(problem)
+            problem(problem, motion, method)
         } else {
             rejection(result.reason)
         }
@@ -409,6 +610,23 @@ object CaptureTexts {
             rounded >= 180 -> UiText.Res(R.string.capture_azimuth_back)
             fromFront > 0.0 -> UiText.Res(R.string.capture_azimuth_right, listOf(rounded))
             else -> UiText.Res(R.string.capture_azimuth_left, listOf(rounded))
+        }
+    }
+
+    /**
+     * The demo camera at the canonical [azimuthDeg] told as the virtual garland turned in front of a fixed camera
+     * ([CaptureMethod.TURN_OBJECT]): the camera to the right of the front is the garland turned clockwise by as
+     * much. Within half a turn either way: the demo camera walks on without wrapping, but the model sees only where
+     * it stands.
+     */
+    fun demoTurned(azimuthDeg: Double): UiText {
+        val turned = wrapDeg(azimuthDeg - FRONT_AZIMUTH_DEG)
+        val rounded = roundDegrees(turned)
+        return when {
+            rounded < 0 -> UiText.Res(R.string.capture_none)
+            rounded == 0 -> UiText.Res(R.string.capture_demo_turned_none)
+            turned > 0.0 -> UiText.Res(R.string.capture_demo_turned_cw, listOf(rounded))
+            else -> UiText.Res(R.string.capture_demo_turned_ccw, listOf(rounded))
         }
     }
 

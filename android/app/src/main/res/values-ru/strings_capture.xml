@@ -21,6 +21,7 @@
     <string name="capture_headline_adjusting">Подбираю яркость…</string>
     <string name="capture_headline_syncing">Держите гирлянду в кадре: синхронизация с камерой…</string>
     <string name="capture_headline_updating">Пересчитываю модель…</string>
+    <string name="capture_headline_swaying">Подождите, пока объект и телефон замрут</string>
     <string name="capture_headline_led_count">Число светодиодов изменилось с %1$d на %2$d: начните новый сеанс</string>
     <string name="capture_next">Дальше: %1$s</string>
     <string name="capture_two_sentences">%1$s. %2$s</string>
@@ -67,6 +68,28 @@
     <string name="capture_advice_improve_right">По желанию: ещё один ракурс примерно на %1$d° правее сделает карту точнее</string>
     <string name="capture_advice_improve_left">По желанию: ещё один ракурс примерно на %1$d° левее сделает карту точнее</string>
 
+    <!-- the object turned in front of the phone: clockwise seen from above, the near side to the left -->
+    <string name="capture_advice_turn_first">Поставьте телефон на штатив перед объектом и снимите первый ракурс</string>
+    <string name="capture_advice_turn_second">Немного поверните объект и снимите второй ракурс</string>
+    <string name="capture_advice_turn_second_cw">Поверните объект примерно на %1$d° по часовой стрелке (ближний край влево) и снимите второй ракурс</string>
+    <string name="capture_advice_turn_second_ccw">Поверните объект примерно на %1$d° против часовой стрелки (ближний край вправо) и снимите второй ракурс</string>
+    <string name="capture_advice_turn_move">Поверните объект дальше в ту же сторону и снимите следующий ракурс</string>
+    <string name="capture_advice_turn_move_here">Поверните объект совсем чуть-чуть и снимите ещё один ракурс</string>
+    <string name="capture_advice_turn_move_cw">Поверните объект примерно на %1$d° по часовой стрелке (ближний край влево) и снимите ракурс</string>
+    <string name="capture_advice_turn_move_ccw">Поверните объект примерно на %1$d° против часовой стрелки (ближний край вправо) и снимите ракурс</string>
+    <string name="capture_advice_turn_parallax">Ракурсы слишком близко друг к другу: поверните объект дальше в ту же сторону</string>
+    <string name="capture_advice_turn_parallax_degrees">Ракурсы слишком близко друг к другу: поверните объект ещё примерно на %1$d° в ту же сторону</string>
+    <string name="capture_advice_turn_not_registered">Ракурс %1$d не привязался к модели: поверните объект в положение посередине между ракурсом %1$d и соседним и снимите ещё один</string>
+    <string name="capture_advice_turn_not_registered_any">Один из ракурсов не привязался к модели: поверните объект в положение посередине между этим ракурсом и соседним и снимите ещё один</string>
+    <string name="capture_advice_turn_unreliable">Модель ненадёжна: поставьте объект ровно и устойчиво и снимите ещё ракурсы или начните заново</string>
+    <string name="capture_advice_turn_improve_cw">По желанию: ещё один ракурс после поворота объекта от текущего положения примерно на %1$d° по часовой стрелке (ближний край влево) сделает карту точнее</string>
+    <string name="capture_advice_turn_improve_ccw">По желанию: ещё один ракурс после поворота объекта от текущего положения примерно на %1$d° против часовой стрелки (ближний край вправо) сделает карту точнее</string>
+    <string name="capture_turn_done">Объект замер: если уже повернули, снимайте ракурс</string>
+    <string name="capture_turn_return_front">Когда закончите, поверните объект обратно, как он стоял для ракурса %1$d: сторона, обращённая тогда к телефону, — перёд карты</string>
+
+    <string name="capture_duplicate_walk">Ракурс почти совпадает с ракурсом %1$d: отойдите в сторону</string>
+    <string name="capture_duplicate_turn">Ракурс почти совпадает с ракурсом %1$d: поверните объект в новое положение</string>
+
     <string name="capture_walk_progress">Пройдено %1$d° из ~%2$d°</string>
     <string name="capture_walk_arrived">Вы почти на месте: наводите и снимайте</string>
     <string name="capture_walk_too_far">Слишком далеко: вернитесь примерно на %1$d°</string>
@@ -76,6 +99,7 @@
     <string name="capture_hint_no_leds">Светодиодов не видно: наведите камеру на гирлянду</string>
     <string name="capture_hint_few_leds">Видно мало светодиодов: наведите камеру на всю гирлянду</string>
     <string name="capture_hint_dim_room">Приглушите свет: фон слишком яркий</string>
+    <string name="capture_hint_stray_light">Много отсветов от гирлянды: наведите камеру на саму гирлянду</string>
     <string name="capture_hint_too_bright">Слишком ярко даже на минимальном уровне: отойдите дальше</string>
     <string name="capture_hint_too_dim">Слишком тускло даже на максимальном уровне: подойдите ближе</string>
     <string name="capture_hint_step_back">Отойдите: вся гирлянда должна поместиться в кадр</string>
@@ -84,7 +108,12 @@
 
     <string name="capture_problem_no_leds">Светодиоды не найдены: наведите камеру на гирлянду и приглушите свет</string>
     <string name="capture_problem_too_few">Распознано слишком мало светодиодов: не двигайтесь и держите всю гирлянду в кадре</string>
-    <string name="capture_problem_moved">Телефон двигался: держите его неподвижно или поставьте на опору</string>
+    <string name="capture_problem_moved">Камера сдвинулась сильнее, чем удаётся учесть: держите телефон крепче, обопритесь или выберите в настройках режим «С рук»</string>
+    <string name="capture_problem_moved_tripod">Штатив сдвинулся во время съёмки: проверьте, что он стоит прочно, и снимите заново</string>
+    <string name="capture_problem_moved_handheld">Камера сдвинулась слишком сильно даже для съёмки с рук: держите телефон двумя руками и прижмите локти к телу</string>
+    <string name="capture_problem_moved_turn">Объект ещё качался или задели штатив: дождитесь, пока всё замрёт, и снимите заново</string>
+    <string name="capture_problem_shaken">Телефон покачивался во время съёмки: ракурс принят, но может быть чуть менее точным</string>
+    <string name="capture_problem_shaken_tripod">Штатив качнулся во время съёмки: ракурс принят, но может быть чуть менее точным</string>
     <string name="capture_problem_timing">Кадры разошлись с гирляндой по времени: подойдите к ней ближе и снимите заново</string>
     <string name="capture_problem_bright_background">Фон слишком яркий: приглушите свет</string>
     <string name="capture_problem_overexposed">Светодиоды слишком яркие: отойдите дальше</string>
@@ -94,6 +123,9 @@
     <string name="capture_problem_short_no_leds">нет светодиодов</string>
     <string name="capture_problem_short_too_few">мало светодиодов</string>
     <string name="capture_problem_short_moved">телефон двигался</string>
+    <string name="capture_problem_short_moved_turn">объект качался</string>
+    <string name="capture_problem_short_shaken">телефон качнулся</string>
+    <string name="capture_problem_short_shaken_tripod">штатив качнулся</string>
     <string name="capture_problem_short_timing">сбой синхронизации</string>
     <string name="capture_problem_short_bright_background">светлый фон</string>
     <string name="capture_problem_short_overexposed">пересвет</string>
@@ -116,6 +148,7 @@
     <string name="capture_warning_many_rejected">Много наблюдений отброшено: уберите из кадра окна, зеркала и блестящие игрушки</string>
     <string name="capture_warning_weak_station">Один из ракурсов плохо согласуется с моделью: удалите его или переснимите рядом</string>
     <string name="capture_warning_gravity">Показания датчика наклона расходятся между ракурсами: держите телефон неподвижно во время съёмки</string>
+    <string name="capture_warning_gravity_turn">Ось поворота наклонена: подставка стоит неровно или объект ставили по-разному. Выровняйте подставку и удалите ракурсы, снятые до этого, или начните заново</string>
 
     <plurals name="capture_notice_added">
         <item quantity="one">Ракурс %1$d добавлен: +%2$d новый светодиод, общих %3$d</item>
@@ -191,6 +224,10 @@
     <string name="capture_azimuth_back">сзади</string>
     <string name="capture_azimuth_right">%1$d° справа</string>
     <string name="capture_azimuth_left">%1$d° слева</string>
+    <!-- the demo camera told as the virtual garland turned in front of a fixed camera -->
+    <string name="capture_demo_turned_none">Гирлянда не повёрнута</string>
+    <string name="capture_demo_turned_cw">Гирлянда повёрнута на %1$d° по часовой стрелке</string>
+    <string name="capture_demo_turned_ccw">Гирлянда повёрнута на %1$d° против часовой стрелки</string>
 
     <string name="capture_button_shoot">Снять</string>
     <string name="capture_button_wait">Ждите</string>
@@ -205,4 +242,6 @@
     <string name="capture_coverage_not_placed">Не в модели: %1$s</string>
     <string name="capture_coverage_you">Вы</string>
     <string name="capture_coverage_next">Сюда</string>
+    <string name="capture_coverage_description_turn">Вид сверху на объект: насколько покрыта каждая сторона, снятые ракурсы и следующий ракурс</string>
+    <string name="capture_coverage_next_turn">Следующий ракурс</string>
 </resources>

@@ -3,6 +3,7 @@ package io.github.vasilpahomov.lianamapper.capture
 import io.github.vasilpahomov.lianamapper.base.math.CameraIntrinsics
 import io.github.vasilpahomov.lianamapper.base.model.LedObservation
 import io.github.vasilpahomov.lianamapper.base.model.LedPattern
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.StationCapture
 import io.github.vasilpahomov.lianamapper.base.model.StationDiagnostics
 import io.github.vasilpahomov.lianamapper.base.model.StationMeta
@@ -92,6 +93,24 @@ class HelpersTest {
         assertFalse(sc.phoneMoved)
         assertNull(sc.headingChangeDeg)
         assertEquals(emptyList(), summarizeStations(emptyList(), 2.0))
+    }
+
+    @Test
+    fun `each station may have its own limit of sway`() {
+        val stations = listOf(0.5, 1.5, 3.0, 6.0).mapIndexed { i, spread -> station(i, 0..9, spread = spread) }
+        // the limits of a tripod, steady hands, a free hand, and the default for a station whose mode is not known
+        val config = CaptureConfig()
+        val limits = listOf(
+            config.gravitySpreadLimitDeg(MotionTolerance.TRIPOD),
+            config.gravitySpreadLimitDeg(MotionTolerance.STEADY),
+            config.gravitySpreadLimitDeg(MotionTolerance.HANDHELD),
+            config.gravitySpreadLimitDeg(null),
+        )
+        assertEquals(listOf(1.0, 2.0, 5.0, 2.0), limits)
+        assertEquals(listOf(false, false, false, true), summarizeStations(stations, 2.0, null, limits).map { it.phoneMoved })
+        // without them one limit for all, as before
+        assertEquals(listOf(false, false, true, true), summarizeStations(stations, 2.0).map { it.phoneMoved })
+        assertFailsWith<IllegalArgumentException> { summarizeStations(stations, 2.0, null, listOf(1.0)) }
     }
 
     @Test

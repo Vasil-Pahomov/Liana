@@ -9,6 +9,7 @@ import io.github.vasilpahomov.lianamapper.base.rig.GravitySource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -190,6 +191,68 @@ class StationTimingTest {
         assertEquals(decoder.framesTotal + 2, h.state.stations.single().capture.meta.framesTaken)
         assertEquals(emptyList(), h.violations)
         h.controller.close()
+    }
+
+    @Test
+    fun `a decoder that goes back after a RETRY has the pattern before shown again`() = runTest {
+        val h = Harness(this, SimRigConfig(pipelineLatencyNs = 140 * Harness.MS, roundTripMinMs = 2, roundTripMaxMs = 60))
+        var complements = 0
+        h.decoders.scripts += StationScript(
+            // the complement at 5 fails twice; after the second failure the decoder asks for its pattern (4) again
+            verdict = { pattern, _ -> if (pattern == 5 && complements++ < 2) FrameVerdict.RETRY else FrameVerdict.ACCEPTED },
+            goBack = { pattern, attempt -> pattern == 5 && attempt == 1 },
+        )
+        h.aimed()
+        val before = h.commands.size
+        assertIs<StationResult.Added>(h.shoot())
+        val decoder = h.decoders.created.last()
+        val patterns = stationPatterns(h.ledCount).map { it.mask }
+        // every pattern once, and 4 once more after the second try of 5: a RETRY alone sends nothing
+        val expected = patterns.take(6) + listOf(patterns[4], patterns[5]) + patterns.drop(6)
+        val sent = h.commands.subList(before, h.commands.size).filter { it.phase == CapturePhase.Capturing }.map { it.mask }
+        assertEquals(expected.size, sent.size)
+        for (k in expected.indices) assertTrue(expected[k].contentEquals(sent[k]), "command $k")
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 5, 4, 5) + (6 until decoder.framesTotal), decoder.submissions.map { it.patternIndex })
+        // the pattern shown again was on the garland when its frame was exposed
+        assertTrue(decoder.submissions.all { it.fresh })
+        assertEquals(decoder.framesTotal + 3, h.state.stations.single().capture.meta.framesTaken)
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
+
+    @Test
+    fun `the first frame of a station waits for the phone to settle after the shutter`() = runTest {
+        val durations = HashMap<Long, Long>()
+        for (settleMs in listOf(700L, 0L)) {
+            val h = Harness(this, config = CaptureConfig(stationSettleMs = settleMs))
+            h.aimed()
+            val before = h.commands.size
+            val pressedNs = h.now()
+            assertIs<StationResult.Added>(h.shoot())
+            val decoder = h.decoders.created.single()
+            // nothing is sent for the station before the pause is over: its first command is its first pattern,
+            // carried out no earlier than the pause after the shutter
+            val sent = h.commandsSince(before).filter { it.phase == CapturePhase.Capturing }
+            assertTrue(stationPatterns(h.ledCount).first().mask.contentEquals(sent.first().mask), "settle $settleMs ms")
+            val firstCommandMs = (sent.first().atNs - pressedNs) / Harness.MS
+            assertTrue(firstCommandMs >= settleMs, "settle $settleMs ms: first command $firstCommandMs ms after the shutter")
+            // the rig's camera stamps exposures on the clock of the rig (no offset by default)
+            val firstFrameMs = (decoder.submissions.first().timestampNs - pressedNs) / Harness.MS
+            if (settleMs > 0) {
+                assertTrue(firstFrameMs >= settleMs, "first frame $firstFrameMs ms after the shutter")
+            } else {
+                assertTrue(firstFrameMs < 700, "first frame $firstFrameMs ms after the shutter")
+            }
+            durations[settleMs] = h.state.stations.single().capture.meta.durationMs
+            assertEquals(emptyList(), h.violations)
+            h.controller.close()
+            h.cancelScope()
+        }
+        // the pause is not part of the station: its duration counts from the first pattern, with the pause as
+        // without it (a station of 13 frames takes about 1.2 to 1.6 s on this rig; the pause would add 0.7 s)
+        val paused = durations.getValue(700L)
+        val straight = durations.getValue(0L)
+        assertTrue(abs(paused - straight) < 200, "durations: $paused ms with the pause, $straight ms without")
     }
 
     private companion object {

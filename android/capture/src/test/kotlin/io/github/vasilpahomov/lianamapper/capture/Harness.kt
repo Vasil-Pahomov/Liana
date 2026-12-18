@@ -168,7 +168,8 @@ internal class Harness(
         if (ids.toSet().size != ids.size) violated("duplicate station ids $ids")
         if (s.stations.any { it.summary.stationId != it.capture.id }) violated("a summary of another station")
         val references = s.stations.map { it.headingReference }
-        if (s.stations.map { it.summary } != summarizeStations(s.captures, config.maxGravitySpreadDeg, references)) violated("stale summaries")
+        val limits = s.stations.map { config.gravitySpreadLimitDeg(it.motion) }
+        if (s.stations.map { it.summary } != summarizeStations(s.captures, config.maxGravitySpreadDeg, references, limits)) violated("stale summaries")
         // levelSettled is set by a preview only: ready without one is the readiness of a view that was before
         if (s.readyToCapture && s.preview == null) violated("ready to capture without a preview")
         if ((s.progress != null) != (s.phase == CapturePhase.Capturing)) violated("progress outside a station")
@@ -184,6 +185,9 @@ internal class Harness(
         }
         if (s.shownPattern != null && s.phase != CapturePhase.Standby) violated("a shown pattern outside standby")
         if (s.preview != null && s.phase != CapturePhase.Aiming) violated("a preview outside aiming")
+        // what the previews say of the object belongs to one aim
+        val judged = s.objectSettled || s.objectMoved
+        if (judged && s.phase != CapturePhase.Aiming) violated("the object judged outside aiming")
         if (s.reconstructing && s.stations.isEmpty()) violated("reconstructing nothing")
         if (s.stations.isEmpty() && (s.reconstruction != null || s.sessionLedCount != 0 || s.intrinsics != null)) violated("leftovers of no stations")
         if (s.stations.isNotEmpty() && (s.sessionLedCount <= 0 || s.intrinsics == null)) violated("stations without their camera")

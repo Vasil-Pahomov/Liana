@@ -37,6 +37,7 @@ internal class AimingLoop(
     private val config: CaptureConfig,
     private val params: MappingParams,
     private val host: Host,
+    private val log: CaptureLog = CaptureLog.NONE,
 ) {
     interface Host {
         /** the level of the next blink and the highest level allowed */
@@ -68,6 +69,14 @@ internal class AimingLoop(
     /** toggles not to learn from: the exposure changed, so brightness changes are not the garland's alone */
     private var skipLearning = 0
 
+    /** analysed pairs in a row that found the spots too faint at the level cap */
+    private var dimPairs = 0
+
+    // the log: what the last line said, when it was written, and the pairs not analysed since
+    private var logKey = ""
+    private var logAtNs = Long.MIN_VALUE
+    private var untrusted = 0
+
     suspend fun run(): Nothing {
         val all = LedPattern.all(params.ledCount)
         val none = LedPattern.none(params.ledCount)
@@ -93,6 +102,8 @@ internal class AimingLoop(
                 if (lit != null && dark != null && trustworthy(lit, dark)) {
                     analyse(lit.frame, dark.frame, level, cap, view)
                 } else {
+                    untrusted++
+                    traceUntrusted(stalled = lit == null || dark == null)
                     lit?.let { frames.recycle(it.frame) }
                     dark?.let { frames.recycle(it.frame) }
                 }
@@ -218,11 +229,8 @@ internal class AimingLoop(
             frames.recycle(lit)
             frames.recycle(dark)
         }
-        // The level is the first knob; the exposure is touched only when the level is at its end and the
-        // analyzer still finds the spots clipped or faint.
-        var step = 0
-        if (level >= cap && AimHint.TOO_DIM in stats.hints) step = +1
-        else if (level <= 1 && AimHint.TOO_BRIGHT in stats.hints) step = -1
+        var step = exposureStep(stats, level, cap)
+        val asked = step
         if (step != 0) {
             if (frames.stepExposure(step)) {
                 skipLearning = 2
@@ -231,12 +239,85 @@ internal class AimingLoop(
                 step = 0
             }
         }
+        trace(stats, level, cap, asked, step)
         host.onPreview(stats, level, step, view)
+    }
+
+    /**
+     * The exposure step this pair calls for: +1 brighter, -1 darker, 0 none (docs/mapping.md, section 5.2).
+     *
+     * The level is the first knob: it brightens the LEDs and nothing else. The exposure brightens the room as
+     * much as the LEDs, so it is raised only when the level is at its limit and the spots were too faint twice
+     * in a row (a median that sits at the edge of the band dips under it now and then), and never while the
+     * frame without the LEDs already shows the room. It is lowered at once when the spots clip at level 1, and
+     * also, whatever the level, when the room shows: the exposure that was added for faint LEDs must not stay
+     * once it lights up the background, or the LEDs are found among false spots.
+     */
+    private fun exposureStep(stats: PreviewStats, level: Int, cap: Int): Int {
+        val background = stats.backgroundLevel
+        val dimAtCap = level >= cap && AimHint.TOO_DIM in stats.hints
+        dimPairs = if (dimAtCap) dimPairs + 1 else 0
+        return when {
+            background > BACKGROUND_STEP_DOWN_LUMA -> -1
+            level <= 1 && AimHint.TOO_BRIGHT in stats.hints -> -1
+            dimAtCap && dimPairs >= DIM_PAIRS_TO_STEP_UP && background < BACKGROUND_STEP_UP_LUMA -> {
+                dimPairs = 0
+                +1
+            }
+            else -> 0
+        }
+    }
+
+    /**
+     * A line when the picture of the aim changed or the exposure was stepped, and every few seconds while neither
+     * happens. A step asked for and not taken (the end of the ladder, a setting the camera refused lately) is asked
+     * for again on every pair while it lasts: that alone is no change. Pairs that cannot be analysed have their own
+     * line, see [traceUntrusted].
+     */
+    private fun trace(stats: PreviewStats, level: Int, cap: Int, asked: Int, step: Int) {
+        val nowNs = clock.nowNs()
+        val key = "$level/$cap ${stats.suggestedLevel} ${stats.hints} $asked $step"
+        if (key == logKey && step == 0 && logAtNs != Long.MIN_VALUE && nowNs - logAtNs < LOG_HEARTBEAT_NS) return
+        logKey = key
+        logAtNs = nowNs
+        val exposure = if (asked == 0) "" else " exposure step $asked " + if (step != 0) "taken" else "not taken"
+        val meta = frames.meta
+        log.line(
+            "aim level $level/$cap ${CaptureLog.preview(stats)}$exposure" +
+                " camera ${CaptureLog.num(meta.exposureNs / 1e6)} ms ISO ${meta.iso} untrusted pairs $untrusted",
+        )
+        untrusted = 0
+    }
+
+    /**
+     * A line every few seconds while no pair can be analysed (the camera gave no frame in time, the timing is not
+     * learned yet, the hand moved the picture); the next pair that is analysed always writes one, marking the way
+     * back.
+     */
+    private fun traceUntrusted(stalled: Boolean) {
+        val nowNs = clock.nowNs()
+        if (logAtNs != Long.MIN_VALUE && nowNs - logAtNs < LOG_HEARTBEAT_NS) return
+        logKey = ""
+        logAtNs = nowNs
+        log.line("aim no pair analysed: untrusted pairs $untrusted" + if (stalled) ", the camera gave no frame in time" else "")
+        untrusted = 0
     }
 
     private companion object {
         const val NOT_YET = Long.MIN_VALUE
         const val NS_PER_MS = 1_000_000L
         const val ERROR_PAUSE_MS = 1000L
+        const val LOG_HEARTBEAT_NS = 3_000_000_000L
+
+        /** pairs in a row too faint at the level cap before the exposure is raised */
+        const val DIM_PAIRS_TO_STEP_UP = 2
+
+        /**
+         * Median luma of the frame without the LEDs: below [BACKGROUND_STEP_UP_LUMA] the exposure may be raised,
+         * above [BACKGROUND_STEP_DOWN_LUMA] it is lowered. A step doubles the light, which takes a luma of 16 to
+         * about 26 and one of 48 down to about 32 (sRGB): neither step leads straight to the other.
+         */
+        const val BACKGROUND_STEP_UP_LUMA = 16.0
+        const val BACKGROUND_STEP_DOWN_LUMA = 48.0
     }
 }

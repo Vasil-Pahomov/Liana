@@ -52,6 +52,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CompletableDeferred
@@ -127,6 +128,15 @@ class CameraFrameSource(
     private val main = Handler(Looper.getMainLooper())
     private val handoff = FrameHandoff(BUFFER_POOL)
     private val controlMutex = Mutex()
+
+    /**
+     * The last reason a step of the exposure was not even tried, as logged; set under [controlMutex], cleared when
+     * a step is tried and when a session is configured. The aiming loop asks again on every pair while it is
+     * stuck at the end of the ladder: that is said once, not twice a second until the log has no room left for
+     * the stations.
+     */
+    @Volatile
+    private var loggedRefusal: String? = null
     private val captureFlow = MutableStateFlow<CaptureInfo?>(null)
     private val streamingFlow = MutableStateFlow(false)
     private val intrinsicsLock = Any()
@@ -310,8 +320,16 @@ class CameraFrameSource(
             val ladder = s.plan.ladder
             if (ladder != null) {
                 val before = s.exposure
-                val next = ladder.step(before, direction) ?: return false
-                if (s.refused.refuses(next, System.nanoTime())) return false
+                val next = ladder.step(before, direction)
+                if (next == null) {
+                    logRefusal("step $direction from ${CameraLog.setting(before)}: end of the ladder")
+                    return false
+                }
+                if (s.refused.refuses(next, System.nanoTime())) {
+                    logRefusal("step $direction to ${CameraLog.setting(next)}: refused lately, not tried")
+                    return false
+                }
+                loggedRefusal = null
                 val taken = stepConfirmed(
                     before,
                     next,
@@ -324,11 +342,23 @@ class CameraFrameSource(
                     confirm = { verify(s, mark) != null },
                 )
                 s.refused.record(next, taken, System.nanoTime())
+                CameraLog.i(
+                    "step $direction ${CameraLog.setting(before)} -> ${CameraLog.setting(next)}: " +
+                        if (taken) "taken" else "not confirmed, back at ${CameraLog.setting(s.exposure)}",
+                )
                 taken
             } else {
                 val before = s.compensationIndex
-                val next = stepCompensation(before, direction, s.compensationRange, s.compensationStepEv) ?: return false
-                if (s.refused.refuses(next, System.nanoTime())) return false
+                val next = stepCompensation(before, direction, s.compensationRange, s.compensationStepEv)
+                if (next == null) {
+                    logRefusal("step $direction from compensation $before: end of the range ${s.compensationRange}")
+                    return false
+                }
+                if (s.refused.refuses(next, System.nanoTime())) {
+                    logRefusal("step $direction to compensation $next: refused lately, not tried")
+                    return false
+                }
+                loggedRefusal = null
                 val taken = stepConfirmed(
                     before,
                     next,
@@ -349,9 +379,20 @@ class CameraFrameSource(
                     },
                 )
                 s.refused.record(next, taken, System.nanoTime())
+                CameraLog.i(
+                    "step $direction compensation $before -> $next: " +
+                        if (taken) "taken" else "not confirmed, back at ${s.compensationIndex}",
+                )
                 taken
             }
         }
+    }
+
+    /** Logs why a step was not tried, unless that was the last thing logged about steps. Under [controlMutex]. */
+    private fun logRefusal(text: String) {
+        if (text == loggedRefusal) return
+        loggedRefusal = text
+        CameraLog.i(text)
     }
 
     // ---- lifetime ----
@@ -494,10 +535,15 @@ class CameraFrameSource(
         // camera thread
         private var captureCount = 0L
         private var lastLensKey = ""
+        private var traceModes = ""
+        private var traceAtNs = 0L
+        private var traceExposureNs = 0L
+        private var traceIso = 0
 
         private val lenses = HashMap<String, LensData?>()
 
         val stateObserver = Observer<CameraState> { state ->
+            CameraLog.i("state ${state.type}" + (state.error?.let { " error ${it.code}" } ?: "") + " settled $settledOnce")
             val open = state.type == CameraState.Type.OPEN
             if (session === this) streamingFlow.value = open
             if (open) {
@@ -524,7 +570,9 @@ class CameraFrameSource(
             cameraId = id
             val chars = characteristics(id)
             if (chars != null) {
-                plan = planControl(readTraits(chars))
+                val traits = readTraits(chars)
+                plan = planControl(traits)
+                CameraLog.i(CameraLog.traits(id, chars, traits))
                 val capabilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
                 logical = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                     capabilities?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
@@ -538,6 +586,8 @@ class CameraFrameSource(
                 timestampsRealtime = false
             }
             aligner = TimestampAligner(timestampsRealtime)
+            CameraLog.i(CameraLog.plan(plan))
+            loggedRefusal = null
             plan.ladder?.let { exposure = it.initial }
             manualControl = plan.manualExposure
             focusControl = plan.focus
@@ -637,6 +687,38 @@ class CameraFrameSource(
             if (lensKey != lastLensKey) {
                 lastLensKey = lensKey
                 refreshIntrinsics(this)
+            }
+            trace(result, info)
+        }
+
+        /** A line in the log when what the camera reports changed (see [CameraLog]). */
+        private fun trace(result: TotalCaptureResult, info: CaptureInfo) {
+            try {
+                val nowNs = System.nanoTime()
+                val modes = CameraLog.modes(result)
+                val moved = abs(info.exposureNs - traceExposureNs) > TRACE_CHANGE * traceExposureNs ||
+                    abs(info.iso - traceIso) > TRACE_CHANGE * traceIso
+                val due = modes != traceModes ||
+                    (moved && nowNs - traceAtNs >= TRACE_MIN_GAP_NS) ||
+                    nowNs - traceAtNs >= TRACE_HEARTBEAT_NS
+                if (!due) return
+                traceModes = modes
+                traceAtNs = nowNs
+                traceExposureNs = info.exposureNs
+                traceIso = info.iso
+                val target = expected()
+                val wanted = when {
+                    target.manual -> "manual " + (target.exposure?.let(CameraLog::setting) ?: "?")
+                    exposureFree -> "auto (focusing)"
+                    else -> "lock $aeLocked comp $compensationIndex"
+                }
+                CameraLog.i(
+                    "capture #${info.number} ${CameraLog.ms(info.exposureNs)} ms ISO ${info.iso}" +
+                        " frame ${CameraLog.ms(info.frameDurationNs)} ms $modes cam ${info.physicalCameraId}" +
+                        " | want $wanted awbLock $awbLocked applied $controlApplied",
+                )
+            } catch (e: RuntimeException) {
+                // a log line is not worth a broken capture callback
             }
         }
 
@@ -893,6 +975,7 @@ class CameraFrameSource(
     private suspend fun settle(s: Session): CaptureInfo? = controlMutex.withLock {
         if (session !== s) return@withLock null
         handoff.hold()
+        CameraLog.i("settle: begin, exposure ${CameraLog.setting(s.exposure)} compensation ${s.compensationIndex}")
         try {
             val plan = s.plan
             // a camera that comes back may take what it did not before
@@ -921,6 +1004,7 @@ class CameraFrameSource(
             // sets the floor below which the frames are not handed out once released
             val seen = verify(s, mark)
             if (!taken) controlApplied = false
+            CameraLog.i("settle: end, options taken $taken, confirmed ${seen != null}")
             seen ?: captureFlow.value
         } finally {
             // runs before the mutex is given back, so a settle that follows holds the frames again after this
@@ -938,6 +1022,13 @@ class CameraFrameSource(
         val target = s.expected()
         val seen = awaitCapture(VERIFY_TIMEOUT_MS, mark) { checkCapture(target, it).isEmpty() }
         controlApplied = seen != null
+        if (seen == null) {
+            val last = captureFlow.value
+            CameraLog.w(
+                "verify: not confirmed in ${VERIFY_TIMEOUT_MS} ms, want $target, last " +
+                    (last?.let { "#${it.number} ${CameraLog.ms(it.exposureNs)} ms ISO ${it.iso} aeOff ${it.aeOff} " + checkCapture(target, it) } ?: "none"),
+            )
+        }
         (seen ?: captureFlow.value)?.let { handoff.notBefore(s.rigTime(it.sensorTimestampNs)) }
         return seen
     }
@@ -979,6 +1070,11 @@ class CameraFrameSource(
 
         /** a refused exposure step is tried again after this long at most once */
         const val REFUSED_STEP_RETRY_NS = 10_000_000_000L
+
+        /** the log: an exposure or sensitivity change worth a line, the least time between such lines, the heartbeat */
+        const val TRACE_CHANGE = 0.03
+        const val TRACE_MIN_GAP_NS = 500_000_000L
+        const val TRACE_HEARTBEAT_NS = 5_000_000_000L
 
         val DIRECT = Executor { it.run() }
 

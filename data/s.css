@@ -99,6 +99,13 @@ input[type="radio"] {
 {
 	opacity: 0.5;
 }
+/* a title too long for a narrow screen is cut rather than wrapped out of its button */
+#mainControls input[type="radio"] + label span
+{
+	white-space:nowrap;
+	overflow:hidden;
+	text-overflow:ellipsis;
+}
 
 label span {
 	float:left;

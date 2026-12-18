@@ -92,6 +92,7 @@ class ReconstructionTest {
             st.azimuthDeg?.let { assertTrue(it > -180.0 && it <= 180.0, "station ${st.stationId}: azimuth $it is outside (-180, 180]") }
         }
         rec.guidance.recommendedAzimuthDeg?.let { assertTrue(it > -180.0 && it <= 180.0, "recommended azimuth $it is outside (-180, 180]") }
+        // the stations here are walked to; a turned object may be sent back past the start (TurnedObjectTest)
         for (a in rec.guidance.advice) {
             if (a.kind == AdviceKind.MOVE_AROUND || a.kind == AdviceKind.IMPROVE_ACCURACY) {
                 assertTrue(a.degrees.isNaN() || (a.degrees > -180.0 && a.degrees <= 180.0), "turn ${a.degrees} is outside (-180, 180]")

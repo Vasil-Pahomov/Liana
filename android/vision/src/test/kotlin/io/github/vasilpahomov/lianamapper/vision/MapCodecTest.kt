@@ -7,6 +7,7 @@ import io.github.vasilpahomov.lianamapper.base.math.Vec3
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
 import io.github.vasilpahomov.lianamapper.base.model.AxisFit
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.GUIDANCE_SECTORS
 import io.github.vasilpahomov.lianamapper.base.model.Guidance
 import io.github.vasilpahomov.lianamapper.base.model.LMAP_HEADER_SIZE
@@ -376,6 +377,7 @@ class MapCodecTest {
             meta = StationMeta(
                 level = 6, exposureNs = 10_000_000L, iso = 50, manualExposure = true, focalLengthMm = 4.38,
                 physicalCameraId = "2", gravitySpreadDeg = 0.4, headingDeg = -37.5, durationMs = 4_321L, framesTaken = 21,
+                method = CaptureMethod.TURN_OBJECT,
             ),
         )
         // everything unknown: nulls and NaN
@@ -437,6 +439,8 @@ class MapCodecTest {
         assertTrue(back.stations[2].upInCamera!!.x.isNaN())
         assertEquals(1.0, back.stations[2].upInCamera!!.z)
         assertEquals(Long.MAX_VALUE, back.stations[2].meta.exposureNs)
+        assertEquals(CaptureMethod.TURN_OBJECT, back.stations[0].meta.method)
+        assertEquals(CaptureMethod.WALK_AROUND, back.stations[1].meta.method)
         assertEquals(session.name, back.name)
         val r = assertNotNull(back.reconstruction)
         assertNull(r.leds[4].position)
@@ -508,7 +512,7 @@ class MapCodecTest {
         assertEquals(
             setOf(
                 "level", "exposureNs", "iso", "manualExposure", "focalLengthMm", "physicalCameraId", "gravitySpreadDeg",
-                "headingDeg", "durationMs", "framesTaken",
+                "headingDeg", "durationMs", "framesTaken", "method",
             ),
             stations[0].jsonObject["meta"]!!.jsonObject.keys,
         )
@@ -572,6 +576,27 @@ class MapCodecTest {
 
         val noStats = edited("reconstruction") { it.remove("stats") }
         assertEquals(ReconStats(), codec.sessionFromJson(noStats).reconstruction!!.stats)
+    }
+
+    @Test
+    fun `the capture method is kept, and a session of an older or newer writer reads as walked around`() {
+        val json = Json.parseToJsonElement(codec.sessionToJson(session())).jsonObject
+        val meta = json["stations"]!!.jsonArray[0].jsonObject["meta"]!!.jsonObject
+        assertEquals("TURN_OBJECT", meta["method"]!!.jsonPrimitive.content)
+
+        // a file written before there was a choice: no "method" at all
+        val old = edited("stations", 0, "meta") { it.remove("method") }
+        val read = codec.sessionFromJson(old).stations[0].meta
+        assertEquals(CaptureMethod.WALK_AROUND, read.method)
+        assertEquals(session().stations[0].meta.copy(method = CaptureMethod.WALK_AROUND), read)
+
+        val nothing = edited("stations", 0, "meta") { it["method"] = JsonNull }
+        assertEquals(CaptureMethod.WALK_AROUND, codec.sessionFromJson(nothing).stations[0].meta.method)
+        // a method of a newer writer is not a reason to lose the session
+        val newer = edited("stations", 0, "meta") { it["method"] = JsonPrimitive("DRONE") }
+        assertEquals(CaptureMethod.WALK_AROUND, codec.sessionFromJson(newer).stations[0].meta.method)
+        val turned = edited("stations", 2, "meta") { it["method"] = JsonPrimitive("TURN_OBJECT") }
+        assertEquals(CaptureMethod.TURN_OBJECT, codec.sessionFromJson(turned).stations[2].meta.method)
     }
 
     @Test

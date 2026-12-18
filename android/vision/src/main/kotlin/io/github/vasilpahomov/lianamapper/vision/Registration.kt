@@ -53,6 +53,16 @@ internal class Registrar(
     private val refX: FloatArray,
     private val refY: FloatArray,
     private val refCount: Int,
+    /**
+     * How far from its reference spot a spot of a frame may end up and still be matched to it, pixels: the
+     * registration refines to this distance. Larger spots are found less precisely. It is lowered to a third of the
+     * distance between neighbouring reference spots, so that another reference spot is hardly ever nearer: of the
+     * distance that a tenth of the spots have a neighbour within ([SPACING_QUANTILE]). One pair of LEDs that happen
+     * to be in line with the camera must not hold every station to [FINAL_GATE]; the median residual and the
+     * refit without outliers do not care about a few spots matched to a neighbour. Never below [FINAL_GATE], never
+     * above [FIRST_GATE].
+     */
+    matchGate: Double = FINAL_GATE,
 ) {
     /** half-width of the translation search, pixels: 2.5 % of the image width (40 px at 1600) */
     val radius: Int = max(8, (SEARCH_SHARE * width).roundToInt())
@@ -82,6 +92,9 @@ internal class Registrar(
      */
     private val looseGate: Double
 
+    /** the matching distance the refinement ends with: [FINAL_GATE] or more, see the constructor */
+    val finalGate: Double
+
     private var matchRef = IntArray(256)
     private var matchPeak = IntArray(256)
     private var residual = DoubleArray(256)
@@ -99,7 +112,9 @@ internal class Registrar(
         spreadOk = minorSpread(refX, refY, refCount) >= MIN_SPREAD_SHARE * width
         drawSplats()
         buildGrid()
-        looseGate = (smallestSpacing() / 3).coerceIn(FIRST_GATE, radius.toDouble())
+        val spacing = smallestSpacing()
+        looseGate = (spacing / 3).coerceIn(FIRST_GATE, radius.toDouble())
+        finalGate = if (matchGate <= FINAL_GATE) FINAL_GATE else min(matchGate, neighbourSpacing() / 3).coerceIn(FINAL_GATE, FIRST_GATE)
     }
 
     /**
@@ -132,9 +147,9 @@ internal class Registrar(
                 m = kept
                 t = fit(px, py, m, t)
             }
-            gate = max(FINAL_GATE, min(FIRST_GATE, gate) * 0.7)
+            gate = max(finalGate, min(FIRST_GATE, gate) * 0.7)
         }
-        val m = match(px, py, n, t, FINAL_GATE)
+        val m = match(px, py, n, t, finalGate)
         if (m == 0) return null
         return Registration(t, m, residuals(px, py, m, t))
     }
@@ -399,6 +414,40 @@ internal class Registrar(
         return best
     }
 
+    /**
+     * The distance within which [SPACING_QUANTILE] of the reference spots have a neighbour, pixels; at most
+     * [SPACING_REACH] (no more is asked of it).
+     */
+    private fun neighbourSpacing(): Double {
+        if (refCount < 2) return SPACING_REACH
+        val nearest = DoubleArray(refCount)
+        for (i in 0 until refCount) {
+            val x = refX[i].toDouble()
+            val y = refY[i].toDouble()
+            var best = SPACING_REACH
+            val cx0 = max(0, ((x - best) / CELL).toInt())
+            val cx1 = min(gridW - 1, ((x + best) / CELL).toInt())
+            val cy0 = max(0, ((y - best) / CELL).toInt())
+            val cy1 = min(gridH - 1, ((y + best) / CELL).toInt())
+            for (cy in cy0..cy1) {
+                for (cx in cx0..cx1) {
+                    val cell = cy * gridW + cx
+                    for (s in cellStart[cell] until cellStart[cell + 1]) {
+                        val j = cellItems[s]
+                        if (j == i) continue
+                        val dx = refX[j] - x
+                        val dy = refY[j] - y
+                        val d = sqrt(dx * dx + dy * dy)
+                        if (d < best) best = d
+                    }
+                }
+            }
+            nearest[i] = best
+        }
+        nearest.sort()
+        return nearest[(SPACING_QUANTILE * (refCount - 1)).toInt()]
+    }
+
     private fun drawSplats() {
         val reach = SPLAT_REACH
         val kernel = IntArray((2 * reach + 1) * (2 * reach + 1))
@@ -459,6 +508,10 @@ internal class Registrar(
         /** Matching distance of the first refinement round, pixels; it shrinks to [FINAL_GATE]. */
         private const val FIRST_GATE = 4.0
         private const val FINAL_GATE = 2.0
+
+        /** see the matchGate of the constructor: 3 * [FIRST_GATE], beyond which the spacing does not lower the gate */
+        private const val SPACING_QUANTILE = 0.1
+        private const val SPACING_REACH = 12.0
         private const val ROUNDS = 4
 
         /**

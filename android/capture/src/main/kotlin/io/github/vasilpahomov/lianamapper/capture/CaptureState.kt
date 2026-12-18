@@ -1,7 +1,9 @@
 package io.github.vasilpahomov.lianamapper.capture
 
 import io.github.vasilpahomov.lianamapper.base.math.CameraIntrinsics
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.DecodeOptions
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.PreviewStats
 import io.github.vasilpahomov.lianamapper.base.model.ReconOptions
 import io.github.vasilpahomov.lianamapper.base.model.Reconstruction
@@ -108,8 +110,29 @@ enum class StationRejection {
 
 /** How an attempt to shoot a station ended. */
 sealed interface StationResult {
+    /**
+     * The steadiness the station was shot with ([CaptureState.motion] when it started; [MotionTolerance.TRIPOD]
+     * for a station of [CaptureMethod.TURN_OBJECT]). Set when the station ran to its end: [Added], or [Rejected] by
+     * the station itself (ABORTED, UNUSABLE, CAMERA_CHANGED, CAMERA_STALLED, a decoder that does not finish). Null
+     * when it was cut short from outside (LINK_TIMEOUT, DISCONNECTED, MAPPING_ENDED, CANCELLED, a decoder or a
+     * camera that threw) or never started (LED_COUNT_CHANGED); such a rejection names no problem of the decoder.
+     * Advice about the station is worded by it, not by the setting of the moment: the user may change the setting
+     * while the station runs, or before reading what became of it.
+     */
+    val motion: MotionTolerance?
+
+    /**
+     * How the viewpoint of the station was reached ([CaptureState.method] when it started); set and null exactly
+     * as [motion]. Like [motion], it words the advice about the station: turn the object, or move the phone.
+     */
+    val method: CaptureMethod?
+
     /** the station is in [CaptureState.stations] */
-    data class Added(val summary: StationSummary) : StationResult
+    data class Added(
+        val summary: StationSummary,
+        override val motion: MotionTolerance? = null,
+        override val method: CaptureMethod? = null,
+    ) : StationResult
 
     /** the station was not added */
     data class Rejected(
@@ -120,6 +143,8 @@ sealed interface StationResult {
         val detail: String = "",
         /** the measurements of the decoder, when the sequence ran to its end */
         val diagnostics: StationDiagnostics? = null,
+        override val motion: MotionTolerance? = null,
+        override val method: CaptureMethod? = null,
     ) : StationResult
 }
 
@@ -167,9 +192,23 @@ data class StationProgress(
  * [headingReference]: the zero [StationCapture.meta]'s headingDeg was measured from. Every camera attached to the
  * controller counts as a new one (a rotation vector sensor registered again may have another zero), so the
  * headings of two stations are compared only when both references are non-null and equal. Null for a station
- * that came in by [MappingController.restore]: nothing tells how it was shot.
+ * that came in by [MappingController.restore]: its zero is not known any more. Null as well for a station of
+ * [CaptureMethod.TURN_OBJECT]: the object turned, not the phone, so its heading tells nothing of the view.
+ *
+ * [motion]: how still the camera was said to be when the station was shot ([CaptureState.motion] then; always
+ * [MotionTolerance.TRIPOD] for a station of [CaptureMethod.TURN_OBJECT], whose phone stands on a tripod); it sets
+ * how much sway of the accelerometer [StationSummary.phoneMoved] forgives. Null for a restored station of
+ * [CaptureMethod.WALK_AROUND], whose mode is not saved: it is judged as [MotionTolerance.STEADY]. A restored station
+ * of [CaptureMethod.TURN_OBJECT] is [MotionTolerance.TRIPOD] again.
+ *
+ * How the viewpoint was reached is in the meta of [capture] (StationMeta.method), for a restored station too.
  */
-data class StationRecord(val capture: StationCapture, val summary: StationSummary, val headingReference: Int? = null)
+data class StationRecord(
+    val capture: StationCapture,
+    val summary: StationSummary,
+    val headingReference: Int? = null,
+    val motion: MotionTolerance? = null,
+)
 
 data class LinkHealth(
     /** typical time from a frame command to its acknowledgement, milliseconds; NaN before the first one */
@@ -201,6 +240,29 @@ data class CaptureState(
      * after a station and after [MappingController.cameraMoved], until a preview of the view there is now says so.
      */
     val levelSettled: Boolean = false,
+    /**
+     * The spots of the garland stood where they stood over the last [CaptureConfig.settledPairs] previews: nothing
+     * in front of the camera moves. An object turned a moment ago sways for a while, and a hand in the picture
+     * changes the spots. Computed with either [method]; [readyToCapture] waits for it with
+     * [CaptureMethod.TURN_OBJECT] only. False while not aiming, after a station and after
+     * [MappingController.cameraMoved], until enough previews of the view there is now say so.
+     */
+    val objectSettled: Boolean = false,
+    /**
+     * The spots of the latest preview pair do not stand where they stood just before the latest station that was
+     * added: the object was turned since that station, or the camera moved, or something stands in front of it.
+     * They are compared with the last pair analysed before the shutter of that station
+     * ([CaptureConfig.turnedShiftPx]), whatever happened in between: a station that was not added, an aim begun
+     * anew (a link timeout, a pause, the camera attached again) or a jump of the view
+     * ([MappingController.cameraMoved], the demo's walk or turn) does not make it forget the station. With
+     * [objectSettled] it says that the object has been turned and has come to rest since. False when there is
+     * nothing to compare with: before the first station, and after [MappingController.restore],
+     * [MappingController.clear] or [MappingController.removeStation] until a station is added again (the
+     * reference is the latest station added, never an earlier one); also when the last pair before that station
+     * showed fewer than three spots or a view from before a jump. False while not aiming and right after a station,
+     * until a preview says otherwise. Computed with either [method].
+     */
+    val objectMoved: Boolean = false,
     /** the level fixed by the user, null when it is chosen automatically */
     val levelOverride: Int? = null,
     /** the highest level the current budget and the unit allow with every LED lit; 0 before the unit told its limits */
@@ -209,6 +271,23 @@ data class CaptureState(
     val currentBudgetA: Double = PowerBudget.DEFAULT_BUDGET_A,
     /** estimated current with every LED lit at [level], amperes */
     val estimatedCurrentA: Double = 0.0,
+    /**
+     * How still the user says the camera is held ([MappingController.setMotionTolerance]): how much motion the
+     * decoder forgives, and how much sway of the accelerometer a station may show before it is called moved.
+     * A station takes the value it had when it started; a change during one counts from the next. A station of
+     * [CaptureMethod.TURN_OBJECT] is shot as [MotionTolerance.TRIPOD] whatever this says.
+     */
+    val motion: MotionTolerance = MotionTolerance.STEADY,
+    /**
+     * How the viewpoints are reached ([MappingController.setCaptureMethod]): the phone carried around the garland,
+     * or the object turned in front of a phone on a tripod. A station takes the value it had when it started; a
+     * change during one counts from the next. With [CaptureMethod.TURN_OBJECT] a station is decoded as from a
+     * tripod, waits [CaptureConfig.turnSettleMs] after the shutter, and gets no heading reference
+     * ([StationRecord.headingReference] is null): StationMeta.headingDeg still holds the gyroscope's heading of the
+     * phone on its tripod, kept for the record and never compared. [headingChangeDeg] is null and [readyToCapture]
+     * waits for [objectSettled].
+     */
+    val method: CaptureMethod = CaptureMethod.WALK_AROUND,
 
     /** what the camera saw in the last ALL / NONE pair; null before the first one and while not aiming */
     val preview: PreviewStats? = null,
@@ -233,7 +312,9 @@ data class CaptureState(
      * walked about N degrees". Positive counter-clockwise seen from above - the phone turned left, its holder
      * walked to the right around the garland - the same sense as Advice.degrees. Null without a gyroscope,
      * without a station, while not aiming, and when the last station was shot with another heading reference
-     * ([StationRecord.headingReference]: before the camera was attached again, or restored): never a guess.
+     * ([StationRecord.headingReference]: before the camera was attached again, restored, or shot by turning the
+     * object): never a guess. Null while [method] is [CaptureMethod.TURN_OBJECT]: the phone stands still and the
+     * gyroscope sees nothing of the turn of the object.
      */
     val headingChangeDeg: Double? = null,
     /** the viewer pattern on the garland; non-null only while [phase] is Standby */
@@ -253,9 +334,12 @@ data class CaptureState(
 
     /**
      * [canCapture], the level has settled and the frame timing is calibrated: the moment to offer the shutter.
-     * False right after a station and after [MappingController.cameraMoved] until a fresh preview confirms it.
+     * With [CaptureMethod.TURN_OBJECT] the object must also be at rest ([objectSettled]): it sways after a turn.
+     * False right after a station and after [MappingController.cameraMoved] until fresh previews confirm it.
      */
-    val readyToCapture: Boolean get() = canCapture && levelSettled && link.timingCalibrated
+    val readyToCapture: Boolean
+        get() = canCapture && levelSettled && link.timingCalibrated &&
+            (method == CaptureMethod.WALK_AROUND || objectSettled)
 
     /** The unit is in the mapping mode as far as the session knows. */
     val mapping: Boolean
@@ -285,11 +369,79 @@ data class CaptureConfig(
     val frameTimeoutMs: Long = 3000L,
     /** how long leaving the mapping mode may take when pausing or shutting down */
     val endTimeoutMs: Long = 1500L,
-    /** a larger spread of the accelerometer during a station means the phone was moving */
+    /**
+     * After the shutter is pressed the phone still rocks from the touch: the first frame of a station (NONE, the
+     * dark half of its reference) is taken only after this pause, and the accelerometer starts to listen then.
+     * Nothing is sent to the unit meanwhile; keep it well below [holdIntervalMs].
+     */
+    val stationSettleMs: Long = 700L,
+    /**
+     * [stationSettleMs] for a station of [CaptureMethod.TURN_OBJECT]: the touch rocks a phone on a tripod longer
+     * than one held in the hands, a light tripod most of all.
+     */
+    val turnSettleMs: Long = 1500L,
+    /**
+     * [CaptureState.objectSettled] compares the spots of a preview pair with those of the pair before: the
+     * brightest so many of them are looked for. The brightest are the LEDs, not the garland's light elsewhere,
+     * and their positions are the most exact ones (sub-pixel: the top of a parabola through the logarithms of the
+     * smoothed difference, good to 0.1 to 0.3 px for a well exposed spot).
+     */
+    val settledSpots: Int = 32,
+    /**
+     * A spot is matched to the nearest spot of the pair before within this distance, pixels: a pixel or two of
+     * sway is matched and measured, a spot that moved farther counts as unmatched.
+     */
+    val settledMatchPx: Double = 4.0,
+    /**
+     * A pair is still when its matched spots moved less than this, median, pixels. Two pictures of a still object
+     * differ by 0.2 to 0.5 px; 1 px is the registration residual the decoder forgives a tripod.
+     */
+    val settledShiftPx: Double = 1.0,
+    /**
+     * A pair is still only when at least 3 spots, and at least this share of the spots compared in either pair,
+     * were matched: a hand in the picture hides some spots and adds others.
+     */
+    val settledMatchedShare: Double = 0.7,
+    /** so many still pairs in a row make a settled object: about 1.2 s at 2.5 pairs a second */
+    val settledPairs: Int = 3,
+    /**
+     * [CaptureState.objectMoved]: the spots of a preview stand where they stood before the latest station when they
+     * are matched as for [CaptureState.objectSettled] ([settledSpots], [settledMatchPx], [settledMatchedShare]) and
+     * moved less than this, median, pixels. More than [settledShiftPx]: a forgotten turn leaves the scatter of the
+     * previews and whatever the touch of the shutter did to a phone on a tripod, a pixel or two. A turn of even
+     * 5 degrees moves the LEDs at the front of an object 0.3 m from its axis, 1.5 m from the camera, some 25 px, out
+     * of [settledMatchPx]. An object with little depth in sight shows a turn less: a wreath 0.4 m across standing
+     * face-on 2 m away keeps most of its spots within reach up to about 15 degrees, and a turn of 30 is told.
+     */
+    val turnedShiftPx: Double = 3.0,
+    /**
+     * A larger spread of the accelerometer during a station means the phone was moving: the station is kept, with
+     * the advice that it may be a little less accurate. This is the limit of a station shot as
+     * [MotionTolerance.STEADY] and of a restored walk-around station, whose mode is not saved; see
+     * [gravitySpreadLimitDeg].
+     */
     val maxGravitySpreadDeg: Double = 2.0,
+    /**
+     * The limit for [MotionTolerance.TRIPOD]: a camera on a tripod that sways this much was knocked. Stations of
+     * [CaptureMethod.TURN_OBJECT] are judged by it.
+     */
+    val tripodGravitySpreadDeg: Double = 1.0,
+    /** the limit for [MotionTolerance.HANDHELD]: a free hand always sways, only a real swing is worth a word */
+    val handheldGravitySpreadDeg: Double = 5.0,
     /** stations whose focal lengths differ by more were not shot through the same lens */
     val focalToleranceMm: Double = 0.01,
+    /**
+     * The options of every station's decoder; its [DecodeOptions.motion] is the mode a session starts in. A
+     * station of [CaptureMethod.TURN_OBJECT] is decoded with [MotionTolerance.TRIPOD].
+     */
     val decodeOptions: DecodeOptions = DecodeOptions(),
     val reconOptions: ReconOptions = ReconOptions(),
     val timing: FrameGate.Options = FrameGate.Options(),
-)
+) {
+    /** The spread of the accelerometer above which a station shot as [motion] counts as moved; null: not known. */
+    fun gravitySpreadLimitDeg(motion: MotionTolerance?): Double = when (motion) {
+        MotionTolerance.TRIPOD -> tripodGravitySpreadDeg
+        MotionTolerance.HANDHELD -> handheldGravitySpreadDeg
+        MotionTolerance.STEADY, null -> maxGravitySpreadDeg
+    }
+}

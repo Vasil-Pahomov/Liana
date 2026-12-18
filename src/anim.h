@@ -44,6 +44,20 @@ public:
     // LEDs of the running strip, 0 without one
     int leds() const { return ledsNum; }
 
+    // Positions of the LEDs for the effects (led_geometry.h). They are read from the stored LED map whenever
+    // the buffers are allocated: at the start and in reconfigure(). A map of another number of LEDs, or no
+    // map, leaves the guess of a conic tree.
+    // true while the positions are those of the stored map
+    bool mapped() const { return geo.mapped; }
+    // Reads the stored map anew, after it has been replaced or removed. The positions change in place, under
+    // the running effects. An effect that needs the map (EffectInfo::needsMap) must not run on positions other
+    // than those it was set up with: one that is fading out is dropped here, and if the current one is such,
+    // the caller selects it or another effect anew and cuts the crossfade (Player::syncGeometry()).
+    void reloadGeometry();
+    // Ends the crossfade at once: the outgoing effect is dropped without running again, the strip shows the
+    // current effect alone from the next frame.
+    void cutTransition();
+
     // output brightness 0..255, applied to every frame after the gamma correction; set by Player
     void setBrightness(int value);
     int brightness() const { return outBrightness; }
@@ -68,7 +82,8 @@ private:
     int ledsNum = 0;
     int stripType = 0;            // NeoPixelType of the strip driver
     bool initialized = false;     // buffers and the strip driver exist
-    byte* heightTable = nullptr;
+    LedPos* geoPos = nullptr;     // position of every LED, what `geo` describes
+    LedGeometry geo;              // the effects of both slots read it through EffectContext::geo
     int outBrightness = 255;
     SolidParams solid;            // input of the "solid color" effect, see setSolidParams()
 
@@ -81,6 +96,8 @@ private:
     bool allocate(int leds, int type);
     // drops the effects, frees the buffers and the strip driver
     void release();
+    // fills geoPos and geo from the stored map, or with the conic guess when the map cannot be used
+    void loadGeometry();
     // turns off every LED of the current strip
     void blank();
 };

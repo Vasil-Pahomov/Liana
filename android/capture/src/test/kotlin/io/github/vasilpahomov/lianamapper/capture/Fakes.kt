@@ -6,6 +6,7 @@ import io.github.vasilpahomov.lianamapper.base.math.Vec3
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
 import io.github.vasilpahomov.lianamapper.base.model.AimHint
+import io.github.vasilpahomov.lianamapper.base.model.Blob
 import io.github.vasilpahomov.lianamapper.base.model.DecodeOptions
 import io.github.vasilpahomov.lianamapper.base.model.FrameFeedback
 import io.github.vasilpahomov.lianamapper.base.model.FrameRole
@@ -139,6 +140,21 @@ internal class StationScript(
     val throwAt: Int = -1,
     /** answer RETRY to a frame that does not show the pattern exactly, as the real decoder's check does */
     val retryStale: Boolean = false,
+    /**
+     * After a RETRY at the given pattern and attempt, go back to the pattern before it, as the real decoder does
+     * when a complement fails twice (the fault may be in its pattern).
+     */
+    val goBack: (patternIndex: Int, attempt: Int) -> Boolean = { _, _ -> false },
+    /**
+     * How far to the right of their usual pixels all LEDs are found, pixels: the phone aimed a little differently,
+     * the same view. Without it and [turnPx] every station finds a LED at the same pixel, as stations of one view do.
+     */
+    val shiftPx: Double = 0.0,
+    /**
+     * How far the LEDs move with a turn of the object, pixels: LED i by [turnPx] cos(i) to the right, some more,
+     * some less, some the other way, as a turn moves the LEDs by their depth. Another view.
+     */
+    val turnPx: Double = 0.0,
 )
 
 internal class ScriptedDecoder(
@@ -166,7 +182,12 @@ internal class ScriptedDecoder(
                 index++
                 attempt = 0
             }
-            FrameVerdict.RETRY -> attempt++
+            FrameVerdict.RETRY -> if (index > 0 && script.goBack(index, attempt)) {
+                index--
+                attempt = 0
+            } else {
+                attempt++
+            }
             FrameVerdict.ABORTED -> aborted = true
         }
         return FrameFeedback(verdict)
@@ -180,7 +201,9 @@ internal class ScriptedDecoder(
         if (aborted) {
             return StationDecodeResult(emptyList(), StationDiagnostics(problems = listOf(StationProblem.CAMERA_MOVED)))
         }
-        val observations = script.leds.map { LedObservation(it, 10.0 + it, 20.0 + it) }
+        val observations = script.leds.map {
+            LedObservation(it, 10.0 + it + script.shiftPx + script.turnPx * cos(it.toDouble()), 20.0 + it)
+        }
         return StationDecodeResult(
             observations,
             StationDiagnostics(peaksInReference = observations.size, ledsDecoded = observations.size, problems = script.problems),
@@ -208,6 +231,12 @@ internal class FakeAnalyzer(private val garland: FakeGarland) : PreviewAnalyzer 
 
     var suggest: (level: Int, maxLevel: Int) -> Int = { level, _ -> level }
     var hints: (level: Int, maxLevel: Int) -> List<AimHint> = { _, _ -> listOf(AimHint.LOOKS_GOOD) }
+
+    /** median luma of the frame without the LEDs, as the analysis reports it */
+    var background: () -> Double = { FakeGarland.BACKGROUND.toDouble() }
+
+    /** the spots the analysis reports: where the LEDs are, for CaptureState.objectSettled; none by default */
+    var blobs: () -> List<Blob> = { emptyList() }
     var failNext: Throwable? = null
     val calls = ArrayList<Call>()
 
@@ -222,8 +251,8 @@ internal class FakeAnalyzer(private val garland: FakeGarland) : PreviewAnalyzer 
             noneShown = garland.shows(none, LedPattern.none(ledCount), 0),
         )
         return PreviewStats(
-            blobs = emptyList(),
-            backgroundLevel = FakeGarland.BACKGROUND.toDouble(),
+            blobs = blobs(),
+            backgroundLevel = background(),
             clippedShare = 0.0,
             medianPeak = 0.4,
             bounds = null,

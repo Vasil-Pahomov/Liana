@@ -56,6 +56,8 @@ internal class StationRun(
     private val staleAt: Set<Int> = emptySet(),
     /** how many camera frames are stale at each of those positions */
     private val staleFrames: Int = 1,
+    /** a camera this many frames late after every pattern sent, a pattern sent again included */
+    private val lateFrames: Int = 0,
     /** what happens to a frame between the camera and the decoder; gets the pattern the frame really shows */
     private val alter: ((LumaFrame, LedPattern) -> LumaFrame)? = null,
 ) {
@@ -77,14 +79,18 @@ internal class StationRun(
         val decoder = DefaultStationDecoderFactory().create(sim.ledCount, options)
         val plan = CodingPlan(sim.ledCount)
         val pendingStale = staleAt.associateWith { staleFrames }.toMutableMap()
+        // what the garland showed before the pattern now sent: a stale frame shows it
+        var before: LedPattern? = null
         while (true) {
             val pattern = decoder.currentPattern() ?: break
             val position = decoder.framesDone
+            var late = lateFrames
             do {
                 // the camera delivers a frame that was exposed before the LEDs changed
                 val left = pendingStale[position] ?: 0
                 if (left > 0) pendingStale[position] = left - 1
-                val shown = if (position > 0 && left > 0) plan.patterns[position - 1] else pattern
+                val stale = position > 0 && (left > 0 || late-- > 0)
+                val shown = if (stale) before ?: plan.patterns[position - 1] else pattern
                 var frame = sim.render(shown.mask, level, station, framesTaken)
                 alter?.let { frame = it(frame, shown) }
                 val start = System.nanoTime()
@@ -93,7 +99,9 @@ internal class StationRun(
                 if (position == 1 && answer.verdict == FrameVerdict.ACCEPTED) referenceFrame = framesTaken
                 framesTaken++
                 feedback += answer
-            } while (answer.verdict == FrameVerdict.RETRY)
+                // RETRY: the same pattern again - unless the decoder went back to the pattern of the pair
+            } while (answer.verdict == FrameVerdict.RETRY && decoder.framesDone == position)
+            before = pattern
         }
         result = decoder.result()
         return this

@@ -2,6 +2,7 @@ package io.github.vasilpahomov.lianamapper.app.ui.capture
 
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.capture.CapturePhase
 import io.github.vasilpahomov.lianamapper.capture.CaptureState
 import kotlin.math.abs
@@ -26,6 +27,16 @@ fun wrapDeg(deg: Double): Double {
 /** |[deg]| rounded to the nearest multiple of 5 (halves up): what the user is told to walk. -1 when unknown. */
 fun roundDegrees(deg: Double): Int =
     if (!deg.isFinite()) -1 else (floor(abs(deg) / 5.0 + 0.5) * 5.0).toInt()
+
+/**
+ * The turn walked since the last station ([CaptureState.headingChangeDeg]); null when unknown, and while the
+ * object is turned in front of a phone on a tripod ([CaptureMethod.TURN_OBJECT]): the gyroscope then measures
+ * nothing, and there is no "you" around the garland to show.
+ */
+fun walkedDeg(state: CaptureState): Double? {
+    if (state.method == CaptureMethod.TURN_OBJECT) return null
+    return state.headingChangeDeg?.takeIf { it.isFinite() }
+}
 
 /**
  * The azimuth of every station of [state] that can be placed: the registered ones from the model, the others
@@ -67,11 +78,11 @@ fun estimateStationAzimuthsDeg(state: CaptureState): Map<Int, Double> {
  * Where the phone is now, canonical azimuth in (-180, 180]: the azimuth of the last station plus the turn walked
  * since it ([CaptureState.headingChangeDeg] is measured from the last station of the list). That station is
  * normally registered; when it is not, its azimuth is carried from the last registered one through the turns
- * measured between them. Null without a gyroscope reading, a model or a way to place the last station.
+ * measured between them. Null without a gyroscope reading ([walkedDeg]), a model or a way to place the last
+ * station.
  */
 fun estimateCurrentAzimuthDeg(state: CaptureState): Double? {
-    val walked = state.headingChangeDeg ?: return null
-    if (!walked.isFinite()) return null
+    val walked = walkedDeg(state) ?: return null
     val last = state.stations.lastOrNull() ?: return null
     val base = estimateStationAzimuthsDeg(state)[last.summary.stationId] ?: return null
     return wrapDeg(base + walked)
@@ -138,20 +149,23 @@ internal val WALK_KINDS = setOf(
 /**
  * The walked turn against the advised one, when both are known and measured from the same station: the
  * gyroscope counts from the last station of the list, the advice of a model from the latest registered station
- * ([Advice.stationId]). Null while not aiming or while the model is being recomputed (its advice is stale).
+ * ([Advice.stationId]). Null while not aiming, while the model is being recomputed (its advice is stale) and
+ * without a walked turn ([walkedDeg]: none while the object is turned instead). The advised turn is taken the
+ * shorter way round, as [CaptureTexts.advice] tells it for a walk: after a turned station the model may count
+ * more than half a turn.
  */
 fun walkProgress(state: CaptureState): WalkProgress? {
     if (state.phase != CapturePhase.Aiming || state.reconstructing) return null
-    val walked = state.headingChangeDeg ?: return null
-    if (!walked.isFinite()) return null
+    val walked = walkedDeg(state) ?: return null
     val last = state.stations.lastOrNull()?.summary ?: return null
     val advice = currentAdvice(state).firstOrNull { it.kind in WALK_KINDS && it.degrees.isFinite() } ?: return null
+    val degrees = wrapDeg(advice.degrees)
     val target = when (advice.kind) {
         AdviceKind.MOVE_AROUND, AdviceKind.IMPROVE_ACCURACY ->
-            if (advice.stationId == last.stationId) advice.degrees else return null
-        AdviceKind.SHOOT_SECOND_STATION -> if (state.stations.size == 1) advice.degrees else return null
+            if (advice.stationId == last.stationId) degrees else return null
+        AdviceKind.SHOOT_SECOND_STATION -> if (state.stations.size == 1) degrees else return null
         // "further the same way": the direction is the one already walked
-        AdviceKind.MORE_PARALLAX -> if (walked < 0.0) -abs(advice.degrees) else abs(advice.degrees)
+        AdviceKind.MORE_PARALLAX -> if (walked < 0.0) -abs(degrees) else abs(degrees)
         else -> return null
     }
     if (abs(target) < 1.0) return null

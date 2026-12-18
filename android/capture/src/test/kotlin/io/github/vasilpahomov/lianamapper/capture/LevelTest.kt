@@ -172,4 +172,69 @@ class LevelTest {
         assertEquals(emptyList(), h.violations)
         h.controller.close()
     }
+
+    @Test
+    fun `a background that shows lowers the exposure whatever the level`() = runTest {
+        // the exposure was raised for faint LEDs some time ago
+        val h = Harness(this, SimRigConfig(maxLevel = 20, exposureNs = SimulatedCamera.MAX_EXPOSURE_NS, iso = 400))
+        // the LEDs look fine at a middle level, but the room is lit up by the exposure
+        h.analyzer.suggest = { _, _ -> 6 }
+        h.analyzer.background = { 60.0 }
+        h.controller.connect()
+        h.attach()
+        h.until("the shortest exposure and the lowest sensitivity") {
+            h.rig.camera.exposureNs == SimulatedCamera.MIN_EXPOSURE_NS && h.rig.camera.iso == SimulatedCamera.MIN_ISO
+        }
+        assertTrue(h.states.any { (it.notice as? CaptureNotice.ExposureStepped)?.direction == -1 })
+        assertTrue(h.states.none { (it.notice as? CaptureNotice.ExposureStepped)?.direction == +1 })
+        assertEquals(6, h.state.level)
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
+
+    @Test
+    fun `the exposure is not raised while the background shows`() = runTest {
+        val h = Harness(this, SimRigConfig(maxLevel = 20))
+        h.analyzer.suggest = { _, max -> max }
+        h.analyzer.hints = { level, max -> if (level >= max) listOf(AimHint.TOO_DIM) else listOf(AimHint.LOOKS_GOOD) }
+        // between the two limits: neither up nor down
+        h.analyzer.background = { 24.0 }
+        val exposure = h.rig.camera.exposureNs
+        val iso = h.rig.camera.iso
+        h.controller.connect()
+        h.attach()
+        h.await("the level at the cap") { it.phase == CapturePhase.Aiming && it.level == 20 }
+        val calls = h.analyzer.calls.size
+        h.until("a dozen more pairs") { h.analyzer.calls.size >= calls + 12 }
+        assertEquals(exposure, h.rig.camera.exposureNs)
+        assertEquals(iso, h.rig.camera.iso)
+        assertTrue(h.states.none { it.notice is CaptureNotice.ExposureStepped })
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
+
+    @Test
+    fun `one faint pair at the cap does not raise the exposure, two in a row do`() = runTest {
+        val h = Harness(this, SimRigConfig(maxLevel = 20))
+        h.analyzer.suggest = { _, max -> max }
+        // every other pair at the cap is a little too faint: a median at the edge of the band
+        var pairs = 0
+        h.analyzer.hints = { level, max ->
+            if (level >= max && pairs++ % 2 == 0) listOf(AimHint.TOO_DIM) else listOf(AimHint.LOOKS_GOOD)
+        }
+        val exposure = h.rig.camera.exposureNs
+        h.controller.connect()
+        h.attach()
+        h.await("the level at the cap") { it.phase == CapturePhase.Aiming && it.level == 20 }
+        val calls = h.analyzer.calls.size
+        h.until("a dozen more pairs") { h.analyzer.calls.size >= calls + 12 }
+        assertEquals(exposure, h.rig.camera.exposureNs)
+        assertTrue(h.states.none { it.notice is CaptureNotice.ExposureStepped })
+
+        // now faint every time: up it goes
+        h.analyzer.hints = { level, max -> if (level >= max) listOf(AimHint.TOO_DIM) else listOf(AimHint.LOOKS_GOOD) }
+        h.until("a brighter exposure") { h.rig.camera.exposureNs > exposure }
+        assertEquals(emptyList(), h.violations)
+        h.controller.close()
+    }
 }

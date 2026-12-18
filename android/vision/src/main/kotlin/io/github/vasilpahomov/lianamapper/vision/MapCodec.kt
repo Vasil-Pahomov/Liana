@@ -7,6 +7,7 @@ import io.github.vasilpahomov.lianamapper.base.math.Vec3
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
 import io.github.vasilpahomov.lianamapper.base.model.AxisFit
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.GUIDANCE_SECTORS
 import io.github.vasilpahomov.lianamapper.base.model.Guidance
 import io.github.vasilpahomov.lianamapper.base.model.LMAP_FLAG_Z_AXIS
@@ -299,6 +300,7 @@ class DefaultMapCodec : MapCodec {
         "headingDeg" to num(v.headingDeg),
         "durationMs" to JsonPrimitive(v.durationMs),
         "framesTaken" to JsonPrimitive(v.framesTaken),
+        "method" to JsonPrimitive(v.method.name),
     )
 
     private fun readMeta(r: Reader): StationMeta {
@@ -314,6 +316,8 @@ class DefaultMapCodec : MapCodec {
             headingDeg = r.doubleOr("headingDeg", d.headingDeg),
             durationMs = r.longOr("durationMs", d.durationMs),
             framesTaken = r.intOr("framesTaken", d.framesTaken),
+            // a session written before the method was chosen was walked around
+            method = r.enumOr("method", CaptureMethod.entries, d.method),
         )
     }
 
@@ -544,6 +548,13 @@ class DefaultMapCodec : MapCodec {
         fun <E : Enum<E>> enum(key: String, values: List<E>): E {
             val name = string(key)
             return values.firstOrNull { it.name == name } ?: fail(key, "one of ${values.joinToString { it.name }}")
+        }
+
+        /** [default] where the field is missing or null, and for a name this version does not know. */
+        fun <E : Enum<E>> enumOr(key: String, values: List<E>, default: E): E {
+            if (!has(key)) return default
+            val name = string(key)
+            return values.firstOrNull { it.name == name } ?: default
         }
 
         /** Names this version does not know are skipped: a newer writer may have more of them. */

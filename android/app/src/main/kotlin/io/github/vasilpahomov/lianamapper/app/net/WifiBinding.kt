@@ -199,7 +199,7 @@ class WifiLowLatencyLock(context: Context) {
     }
 
     private companion object {
-        const val TAG = "LianaMapper:capture"
+        const val TAG = "LianaMapper.capture"
 
         @Suppress("DEPRECATION") // WIFI_MODE_FULL_HIGH_PERF is what the releases before the low-latency mode have
         fun lockMode(): Int =

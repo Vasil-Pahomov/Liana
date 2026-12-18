@@ -7,7 +7,12 @@ import io.github.vasilpahomov.lianamapper.base.model.PreviewStats
 import io.github.vasilpahomov.lianamapper.base.model.SimOptions
 import io.github.vasilpahomov.lianamapper.base.model.SimShape
 import io.github.vasilpahomov.lianamapper.base.model.SimStation
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.log2
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -217,6 +222,203 @@ class PreviewAnalyzerTest {
         assertEquals(1, single.blobCount)
         assertTrue(AimHint.NO_LEDS_VISIBLE in single.hints)
         assertNotNull(single.bounds)
+    }
+
+    /**
+     * [frame] with the light of the garland on a textured wall added over a disc: smooth across the disc, with a
+     * maximum in many of the cells of [cellPx] of the texture. What the camera sees pointed past the garland.
+     */
+    private fun withStrayLight(frame: LumaFrame, cx: Double, cy: Double, radiusPx: Double, addLuma: Double, cellPx: Int = 6): LumaFrame {
+        val random = java.util.Random(7)
+        val gw = frame.width / cellPx + 2
+        val gh = frame.height / cellPx + 2
+        val grid = FloatArray(gw * gh) { 0.4f + 0.6f * random.nextFloat() }
+        val data = frame.data.copyOf()
+        for (y in 0 until frame.height) {
+            for (x in 0 until frame.width) {
+                val d2 = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / (radiusPx * radiusPx)
+                if (d2 >= 1.0) continue
+                val gx = x.toDouble() / cellPx
+                val gy = y.toDouble() / cellPx
+                val ix = gx.toInt()
+                val iy = gy.toInt()
+                val fx = gx - ix
+                val fy = gy - iy
+                val top = grid[iy * gw + ix] * (1 - fx) + grid[iy * gw + ix + 1] * fx
+                val bottom = grid[(iy + 1) * gw + ix] * (1 - fx) + grid[(iy + 1) * gw + ix + 1] * fx
+                val texture = top * (1 - fy) + bottom * fy
+                val i = y * frame.width + x
+                val value = (data[i].toInt() and 0xFF) + addLuma * (1.0 - d2) * texture
+                data[i] = value.roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return LumaFrame(frame.width, frame.height, data, frame.timestampNs)
+    }
+
+    @Test
+    fun `stray light is no reason to raise the level or the exposure`() {
+        val sim = garland(SimOptions(ledCount = 30, shape = SimShape.PLANE_ZIGZAG))
+        val station = sim.station(-90.0)
+        val none = sim.render(LedPattern.none(30), 8, station, 0)
+
+        // pointed past the garland at a wall it lights: hundreds of faint maxima and not one LED
+        val wall = withStrayLight(none, 640.0, 480.0, 300.0, addLuma = 70.0)
+        for ((level, cap) in listOf(4 to 255, 20 to 20)) {
+            val stats = analyzer.analyze(wall, none, 30, level, cap)
+            assertTrue(stats.blobCount > 3 * 30, "${stats.blobCount} spots")
+            assertTrue(stats.suggestedLevel <= level, "level $level/$cap -> ${stats.suggestedLevel}")
+            assertTrue(AimHint.STRAY_LIGHT in stats.hints, "${stats.hints}")
+            assertFalse(AimHint.TOO_DIM in stats.hints, "${stats.hints}")
+            assertFalse(AimHint.LOOKS_GOOD in stats.hints)
+        }
+
+        // the garland at a good level, and its light on the wall beside it: judged by the LEDs alone
+        val all = sim.render(LedPattern.all(30), 8, station, 1)
+        val clean = analyzer.analyze(all, none, 30, 8, 255)
+        assertEquals(8, clean.suggestedLevel)
+        val bounds = assertNotNull(clean.bounds)
+        // a disc in the corner farthest from every LED
+        val corners = listOf(150.0 to 150.0, 1130.0 to 150.0, 150.0 to 810.0, 1130.0 to 810.0)
+        fun clearance(c: Pair<Double, Double>) = clean.blobs.minOf { kotlin.math.hypot(it.x - c.first, it.y - c.second) }
+        val (cx, cy) = corners.maxBy(::clearance)
+        assertTrue(clearance(cx to cy) > 150.0, "no corner is free of LEDs")
+        val mixed = analyzer.analyze(withStrayLight(all, cx, cy, 140.0, addLuma = 70.0), none, 30, 8, 255)
+        assertTrue(mixed.blobCount > 3 * 30, "${mixed.blobCount} spots")
+        assertEquals(clean.medianPeak, mixed.medianPeak, 0.02)
+        assertEquals(clean.clippedShare, mixed.clippedShare)
+        assertEquals(8, mixed.suggestedLevel)
+        assertTrue(AimHint.STRAY_LIGHT in mixed.hints, "${mixed.hints}")
+        for (k in 0 until 4) assertEquals(bounds[k], assertNotNull(mixed.bounds)[k], 0.01)
+    }
+
+    @Test
+    fun `faint LEDs beside stray light get a higher level, never a higher exposure`() {
+        val sim = garland(SimOptions(ledCount = 30, shape = SimShape.PLANE_ZIGZAG))
+        val station = sim.station(-90.0)
+        val none = sim.render(LedPattern.none(30), 2, station, 0)
+        val all = sim.render(LedPattern.all(30), 2, station, 1)
+        // level 2 is far too faint for this garland: without stray light the level goes up
+        val clean = analyzer.analyze(all, none, 30, 2, 255)
+        assertTrue(clean.medianPeak < 0.25, "median peak ${clean.medianPeak}")
+        assertTrue(clean.suggestedLevel > 2, "level 2 -> ${clean.suggestedLevel}")
+        // and at the limit of the level it asks the camera for more light
+        assertTrue(AimHint.TOO_DIM in analyzer.analyze(all, none, 30, 2, 2).hints)
+
+        // the light of the garland on a wall beside it, fainter than the LEDs: a hundred maxima and more
+        val corners = listOf(150.0 to 150.0, 1130.0 to 150.0, 150.0 to 810.0, 1130.0 to 810.0)
+        fun clearance(c: Pair<Double, Double>) = clean.blobs.minOf { kotlin.math.hypot(it.x - c.first, it.y - c.second) }
+        val (cx, cy) = corners.maxBy(::clearance)
+        assertTrue(clearance(cx to cy) > 150.0, "no corner is free of LEDs")
+        val lit = withStrayLight(all, cx, cy, 140.0, addLuma = 40.0)
+        val mixed = analyzer.analyze(lit, none, 30, 2, 255)
+        assertTrue(mixed.blobCount > 3 * 30, "${mixed.blobCount} spots")
+        assertEquals(clean.medianPeak, mixed.medianPeak, 0.02)
+        // the brightest 30 spots are the LEDs: the level goes up, as far as without the stray light at most
+        assertTrue(
+            mixed.suggestedLevel in 3..clean.suggestedLevel,
+            "level 2 -> ${mixed.suggestedLevel}, ${clean.suggestedLevel} without the stray light",
+        )
+        assertTrue(AimHint.STRAY_LIGHT in mixed.hints, "${mixed.hints}")
+        assertFalse(AimHint.TOO_DIM in mixed.hints, "${mixed.hints}")
+        // at the limit of the level the camera is not asked for more light: that would light up the wall
+        val atLimit = analyzer.analyze(lit, none, 30, 2, 2)
+        assertEquals(2, atLimit.suggestedLevel)
+        assertTrue(AimHint.STRAY_LIGHT in atLimit.hints, "${atLimit.hints}")
+        assertFalse(AimHint.TOO_DIM in atLimit.hints, "${atLimit.hints}")
+    }
+
+    @Test
+    fun `LEDs blown up into one or two blobs are far too bright, not missing`() {
+        val sim = garland(SimOptions(ledCount = 30))
+        val station = sim.station(0.0)
+        val none = sim.render(LedPattern.none(30), 8, station, 0)
+        val data = none.data.copyOf()
+        for ((cx, cy) in listOf(500 to 400, 700 to 520)) {
+            for (y in cy - 45..cy + 45) for (x in cx - 45..cx + 45) {
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 45 * 45) data[y * none.width + x] = 255.toByte()
+            }
+        }
+        val blobs = LumaFrame(none.width, none.height, data, 1L)
+        val high = analyzer.analyze(blobs, none, 30, 40, 100)
+        assertTrue(high.blobCount in 1..2, "${high.blobCount} spots")
+        assertEquals(20, high.suggestedLevel)
+        assertFalse(AimHint.NO_LEDS_VISIBLE in high.hints, "${high.hints}")
+        assertFalse(AimHint.LOOKS_GOOD in high.hints)
+        // at level 1 only the camera can help
+        val low = analyzer.analyze(blobs, none, 30, 1, 100)
+        assertEquals(1, low.suggestedLevel)
+        assertTrue(AimHint.TOO_BRIGHT in low.hints, "${low.hints}")
+        // where one or two blobs are tells nothing about the size of the garland or the distance to it
+        for (stats in listOf(high, low)) {
+            assertFalse(AimHint.COME_CLOSER in stats.hints, "${stats.hints}")
+            assertFalse(AimHint.STEP_BACK in stats.hints, "${stats.hints}")
+        }
+    }
+
+    @Test
+    fun `one small clipped spot is no blown garland`() {
+        val sim = garland(SimOptions(ledCount = 30))
+        val station = sim.station(0.0)
+        val none = sim.render(LedPattern.none(30), 8, station, 0)
+        // about 80 pixels clipped: a single LED at the size of its core on a phone, or a lamp
+        val data = none.data.copyOf()
+        val cx = 600
+        val cy = 450
+        for (y in cy - 5..cy + 5) for (x in cx - 5..cx + 5) {
+            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 5 * 5) data[y * none.width + x] = 255.toByte()
+        }
+        val spot = LumaFrame(none.width, none.height, data, 1L)
+        val stats = analyzer.analyze(spot, none, 30, 40, 100)
+        assertTrue(stats.blobCount in 1..2, "${stats.blobCount} spots")
+        assertEquals(1.0, stats.clippedShare)
+        // no garland in sight: perhaps its LEDs are too faint to be found, so brighter rather than darker
+        assertTrue(AimHint.NO_LEDS_VISIBLE in stats.hints, "${stats.hints}")
+        assertEquals(80, stats.suggestedLevel)
+        // nor is it "too bright" at level 1
+        val low = analyzer.analyze(spot, none, 30, 1, 100)
+        assertEquals(2, low.suggestedLevel)
+        assertTrue(AimHint.NO_LEDS_VISIBLE in low.hints, "${low.hints}")
+        assertFalse(AimHint.TOO_BRIGHT in low.hints, "${low.hints}")
+    }
+
+    @Test
+    fun `a blurred LED near the camera does not make the level swing`() {
+        val sim = garland(SimOptions(ledCount = 30))
+        val none = sim.render(LedPattern.none(30), 8, sim.station(0.0), 0)
+        // One LED close to the camera and out of focus, and nothing else: what clips of it is a solid disc that
+        // grows by 180 px with every doubling of the level, as that of a Gaussian spot of a sigma of 6.4 px does.
+        // Nothing up to level 5, then 97 pixels at level 8, 285 at 16, 465 at 32 and 641 at 64.
+        fun blurredLed(level: Int): LumaFrame {
+            val data = none.data.copyOf()
+            val r2 = (100.0 + 180.0 * log2(level / 8.0)) / PI
+            val r = ceil(sqrt(r2.coerceAtLeast(0.0))).toInt()
+            val cx = 600
+            val cy = 450
+            for (y in cy - r..cy + r) for (x in cx - r..cx + r) {
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r2) data[y * none.width + x] = 255.toByte()
+            }
+            return LumaFrame(none.width, none.height, data, 1L)
+        }
+
+        for (start in listOf(1, 64)) {
+            val levels = arrayListOf(start)
+            repeat(12) {
+                val level = levels.last()
+                val stats = analyzer.analyze(blurredLed(level), none, 30, level, 255)
+                assertTrue(stats.blobCount <= 2, "level $level: ${stats.blobCount} spots")
+                levels += stats.suggestedLevel
+            }
+            // From below the level doubles while the disc is under 200 px, from above it is halved while the disc
+            // is a blown blob of 400 px or more. Both stop at 16: doubling that would make the disc a blown blob,
+            // and the look after that would halve the level back to 16.
+            assertEquals(16, levels.last(), "from $start: $levels")
+            assertNoSwing(levels, "a blurred LED from $start")
+        }
+        // where it stops there is still no garland in sight
+        val held = analyzer.analyze(blurredLed(16), none, 30, 16, 255)
+        assertEquals(16, held.suggestedLevel)
+        assertTrue(AimHint.NO_LEDS_VISIBLE in held.hints, "${held.hints}")
+        assertFalse(AimHint.LOOKS_GOOD in held.hints)
     }
 
     @Test

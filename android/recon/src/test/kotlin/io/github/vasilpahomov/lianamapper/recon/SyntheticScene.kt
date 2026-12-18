@@ -108,6 +108,39 @@ internal object Scene {
     }
 
     /**
+     * A phone on a tripod and the garland turned on a turntable between stations (CaptureMethod.TURN_OBJECT), in
+     * the frame of the garland: turning it by theta about the axis of the turntable is the camera going round
+     * that axis by -theta. The garland stands on the turntable, so the axis is the Z axis of the scene; the
+     * station i sees it from [azimuthDeg][i].
+     *
+     * The phone does not move: one distance, one height, one aim and one roll for all stations. It is levelled
+     * against the true vertical, which is [tiltDeg] away from the axis in a random direction, and its
+     * accelerometer reports that vertical, the same vector in the camera frame at every station; in the frame of
+     * the garland it goes round a cone of half-angle [tiltDeg] about Z. [aimSigma] and [rollDeg] are drawn once.
+     */
+    fun turntable(
+        azimuthDeg: DoubleArray,
+        rng: Random,
+        distance: Double = 2.2,
+        height: Double = 1.2,
+        tiltDeg: Double = 0.0,
+        aimSigma: Double = 0.0,
+        rollDeg: Double = 0.0,
+    ): List<SimCamera> {
+        // the frame of the turntable base, which does not turn: Z is the axis, the camera at azimuth 0
+        val tiltAzimuth = 2.0 * PI * rng.nextDouble()
+        val vertical = Mat3.rodrigues(Vec3(-sin(tiltAzimuth), cos(tiltAzimuth), 0.0) * Math.toRadians(tiltDeg)) * Vec3.Z
+        val c = Vec3(distance, 0.0, height)
+        val aim = Vec3(aimSigma * rng.nextGaussian(), aimSigma * rng.nextGaussian(), aimSigma * rng.nextGaussian())
+        val fwd = (Vec3(0.0, 0.0, H / 2) + aim - c).normalized()
+        val right = (fwd cross vertical).normalized()
+        val r = Mat3.rotZ(Math.toRadians(rollDeg) * rng.nextGaussian()) * Mat3.ofRows(right, fwd cross right, fwd)
+        val up = r * vertical
+        // garland -> base is the turn by theta = -azimuth; garland -> camera is r * Rz(theta), the centre stays put
+        return azimuthDeg.map { SimCamera(Pose(r * Mat3.rotZ(-Math.toRadians(it)), -(r * c)), up) }
+    }
+
+    /**
      * What the cameras decode. A LED is seen when the angle between its outward normal and the direction to the
      * camera is below [visDeg], it is inside the image and it is not one of the [miss] share that fail to decode.
      * An [outliers] share of the observations is moved by up to [outlierSpanPx] along each axis.

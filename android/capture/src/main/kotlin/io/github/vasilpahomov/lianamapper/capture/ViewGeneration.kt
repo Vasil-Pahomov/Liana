@@ -20,10 +20,16 @@ internal class ViewGeneration(private val state: MutableStateFlow<CaptureState>)
     /** The number now; a pair reads it when it begins. */
     val current: Int get() = generation
 
-    /** The view jumped: [CaptureState.levelSettled] is false when this returns. */
+    /**
+     * The view jumped: [CaptureState.levelSettled] and [CaptureState.objectSettled] are false when this returns.
+     * [CaptureState.objectMoved] is left to the previews: it compares the spots with those of the latest station,
+     * whatever the view.
+     */
     fun moved() = synchronized(lock) {
         generation++
-        state.update { if (it.levelSettled) it.copy(levelSettled = false) else it }
+        state.update {
+            if (it.levelSettled || it.objectSettled) it.copy(levelSettled = false, objectSettled = false) else it
+        }
     }
 
     /** Publishes what a pair that began under [view] led to; [transform] is told whether that is still the view. */

@@ -52,6 +52,7 @@
 #define ANIMATION_OTA_INDEX 101
 #define ANIMATION_SOLID_INDEX 102
 #define ANIMATION_MAP_INDEX 103 // LED mapping mode: the effect is a stub, see below
+#define ANIMATION_MAPTEST_INDEX 104 // shows the stored LED map on the garland, see src/anim_maptest.cpp
 
 // LED mapping mode (docs/mapping.md): the companion app shows binary patterns on the strip through the unit and
 // films them to find the position of every LED. It is entered and driven over WebSocket ({"cmd":"map"}),

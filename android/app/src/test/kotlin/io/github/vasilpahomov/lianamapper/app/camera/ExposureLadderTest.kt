@@ -29,7 +29,7 @@ class ExposureLadderTest {
     }
 
     @Test
-    fun `brighter - the exposure time first, then the sensitivity`() {
+    fun `brighter - the exposure time first, then the sensitivity up to 8 times the lowest`() {
         val up = climb(ladder.initial, +1)
         assertEquals(
             listOf(
@@ -38,12 +38,17 @@ class ExposureLadderTest {
                 ExposureSetting(33 * ms, 100),
                 ExposureSetting(33 * ms, 200),
                 ExposureSetting(33 * ms, 400),
-                ExposureSetting(33 * ms, 800),
-                ExposureSetting(33 * ms, 1600),
-                ExposureSetting(33 * ms, 3200),
             ),
             up,
         )
+        assertEquals(400, ladder.maxIso)
+    }
+
+    @Test
+    fun `the gain limit follows the lowest sensitivity and the camera's own limit`() {
+        assertEquals(800, ExposureLadder(13_000L..900 * ms, 100..3200).maxIso)
+        assertEquals(250, ExposureLadder(13_000L..900 * ms, 50..250).maxIso)
+        assertEquals(100, ExposureLadder(13_000L..900 * ms, 100..100).maxIso)
     }
 
     @Test
@@ -78,14 +83,14 @@ class ExposureLadderTest {
 
     @Test
     fun `every step is about a factor of two and the time stays within 5 to 33 ms`() {
-        for (start in listOf(ladder.initial, ExposureSetting(7 * ms, 50), ExposureSetting(33 * ms, 640))) {
+        for (start in listOf(ladder.initial, ExposureSetting(7 * ms, 50), ExposureSetting(33 * ms, 320))) {
             for (direction in listOf(+1, -1)) {
                 var at = start
                 for (next in climb(start, direction)) {
                     val change = if (direction > 0) next.product / at.product else at.product / next.product
                     assertTrue(change in 1.2..2.01, "$at -> $next is a factor of $change")
                     assertTrue(next.exposureNs in 5 * ms..33 * ms, "$next")
-                    assertTrue(next.iso in 50..3200, "$next")
+                    assertTrue(next.iso in 50..400, "$next")
                     at = next
                 }
             }
@@ -101,7 +106,7 @@ class ExposureLadderTest {
     fun `a setting outside the range is brought into it first`() {
         val next = assertNotNull(ladder.step(ExposureSetting(1 * ms, 10), +1))
         assertEquals(ExposureSetting(10 * ms, 50), next)
-        assertEquals(ExposureSetting(33 * ms, 3200), ladder.clamp(ExposureSetting(100 * ms, 100_000)))
+        assertEquals(ExposureSetting(33 * ms, 400), ladder.clamp(ExposureSetting(100 * ms, 100_000)))
     }
 
     @Test

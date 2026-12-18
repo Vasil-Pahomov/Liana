@@ -10,7 +10,9 @@ import io.github.vasilpahomov.lianamapper.app.ui.capture.CaptureFixtures.summary
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
 import io.github.vasilpahomov.lianamapper.base.model.AimHint
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.LinkFailure
@@ -108,6 +110,58 @@ class CaptureStringsTest {
             assertTrue(noun == "точность" || noun == "карта", "ru $name: $ru")
             // both nouns are feminine: the full adjective ends in -ая ("отличная") or -яя ("средняя")
             assertTrue(adjective.endsWith("ая") || adjective.endsWith("яя"), "ru $name: $ru")
+        }
+    }
+
+    @Test
+    fun `a camera going right is the object turned clockwise, its near side to the left`() {
+        // Advice.degrees > 0 sends the camera to the right around the object: counter-clockwise seen from above
+        for (advice in listOf("second", "move", "improve")) {
+            val cw = "capture_advice_turn_${advice}_cw"
+            val enCw = english.strings.getValue(cw)
+            assertTrue(" clockwise" in enCw && "anticlockwise" !in enCw && "to the left" in enCw, "en $cw: $enCw")
+            val ruCw = russian.strings.getValue(cw)
+            assertTrue("по часовой" in ruCw && "против" !in ruCw && "влево" in ruCw, "ru $cw: $ruCw")
+            val ccw = "capture_advice_turn_${advice}_ccw"
+            val enCcw = english.strings.getValue(ccw)
+            assertTrue("anticlockwise" in enCcw && "to the right" in enCcw, "en $ccw: $enCcw")
+            val ruCcw = russian.strings.getValue(ccw)
+            assertTrue("против часовой" in ruCcw && "вправо" in ruCcw, "ru $ccw: $ruCcw")
+        }
+    }
+
+    @Test
+    fun `the demo turns the garland clockwise with the steps that walk the camera to the right`() {
+        val screenEnglish = parse(File("src/main/res/values/strings.xml"))
+        val screenRussian = parse(File("src/main/res/values-ru/strings.xml"))
+        // the labels are the same in every language (translatable="false"): the arrows tell the sense
+        assertTrue("↻" in screenEnglish.strings.getValue("screen_capture_turn_cw"))
+        assertTrue("↺" in screenEnglish.strings.getValue("screen_capture_turn_ccw"))
+        // the buttons say it to a screen reader, and the line under them how far the garland is turned
+        val clockwise = listOf(
+            "en" to screenEnglish.strings.getValue("screen_capture_turn_cw_description"),
+            "en" to english.strings.getValue("capture_demo_turned_cw"),
+            "ru" to screenRussian.strings.getValue("screen_capture_turn_cw_description"),
+            "ru" to russian.strings.getValue("capture_demo_turned_cw"),
+        )
+        for ((language, text) in clockwise) {
+            val fits = when (language) {
+                "en" -> " clockwise" in text && "anticlockwise" !in text
+                else -> "по часовой" in text && "против" !in text
+            }
+            assertTrue(fits, "$language: $text")
+            assertEquals(setOf(Placeholder(1, 'd')), placeholders(text), "$language: $text")
+        }
+        val anticlockwise = listOf(
+            "en" to screenEnglish.strings.getValue("screen_capture_turn_ccw_description"),
+            "en" to english.strings.getValue("capture_demo_turned_ccw"),
+            "ru" to screenRussian.strings.getValue("screen_capture_turn_ccw_description"),
+            "ru" to russian.strings.getValue("capture_demo_turned_ccw"),
+        )
+        for ((language, text) in anticlockwise) {
+            val fits = if (language == "en") "anticlockwise" in text else "против часовой" in text
+            assertTrue(fits, "$language: $text")
+            assertEquals(setOf(Placeholder(1, 'd')), placeholders(text), "$language: $text")
         }
     }
 
@@ -256,30 +310,50 @@ class CaptureStringsTest {
 
         for (hint in AimHint.entries) add(CaptureTexts.aimHint(hint))
         for (problem in StationProblem.entries) {
-            add(CaptureTexts.problem(problem))
-            add(CaptureTexts.problemShort(problem))
+            for (motion in MotionTolerance.entries) {
+                for (method in CaptureMethod.entries) add(CaptureTexts.problem(problem, motion, method))
+            }
+            for (method in CaptureMethod.entries) add(CaptureTexts.problemShort(problem, method))
         }
         for (rejection in StationRejection.entries) add(CaptureTexts.rejection(rejection))
-        for (warning in ReconWarning.entries) add(CaptureTexts.warning(warning))
+        for (warning in ReconWarning.entries) {
+            for (objectTurned in listOf(false, true)) add(CaptureTexts.warning(warning, objectTurned))
+        }
+        for (method in CaptureMethod.entries) add(CaptureTexts.duplicate(4, method))
         for (status in LedStatus.entries) add(CaptureTexts.ledStatus(status))
         for (failure in LinkFailure.entries) for (detail in listOf("", "ota", "nostrip", "dark", "other")) {
             add(CaptureTexts.linkFailure(failure, detail))
         }
-        for (kind in AdviceKind.entries) for (degrees in listOf(Double.NaN, 0.0, 1.0, 33.0, -33.0, 180.0)) {
-            for (station in listOf(-1, 0, 4)) add(CaptureTexts.advice(Advice(kind, degrees, station)))
+        // beyond 180 in magnitude: the net turn of a turned object
+        val turns = listOf(Double.NaN, 0.0, 1.0, 33.0, -33.0, 180.0, -210.0, 205.0)
+        for (kind in AdviceKind.entries) for (degrees in turns) {
+            for (station in listOf(-1, 0, 4)) {
+                for (method in CaptureMethod.entries) add(CaptureTexts.advice(Advice(kind, degrees, station), method))
+            }
         }
         for ((walked, target) in listOf(10.0 to 35.0, 33.0 to 35.0, 60.0 to 35.0, -20.0 to 35.0, 20.0 to -35.0)) {
             add(CaptureTexts.walk(WalkProgress(walked, target)))
         }
         for (azimuth in listOf(Double.NaN, -90.0, -60.0, -120.0, 90.0)) add(CaptureTexts.azimuth(azimuth))
+        for (azimuth in listOf(Double.NaN, -90.0, -60.0, -120.0, 90.0, 300.0)) add(CaptureTexts.demoTurned(azimuth))
         for (verdict in MapVerdict.entries) add(CaptureTexts.verdict(verdict))
 
-        val results = listOf<StationResult>(
-            StationResult.Added(summary(0, new = 1)),
-            StationResult.Added(summary(3, new = 12, problems = listOf(StationProblem.REFLECTIONS))),
-            StationResult.Added(summary(4, new = 0, moved = true)),
-        ) + StationRejection.entries.flatMap { reason ->
-            listOf(StationResult.Rejected(reason), StationResult.Rejected(reason, listOf(StationProblem.OUT_OF_FRAME)))
+        val methods = listOf<CaptureMethod?>(null) + CaptureMethod.entries
+        val complaints = listOf(
+            emptyList<StationProblem>(), listOf(StationProblem.OUT_OF_FRAME), listOf(StationProblem.CAMERA_MOVED),
+        )
+        val reflections = listOf(StationProblem.REFLECTIONS)
+        val results = (listOf<MotionTolerance?>(null) + MotionTolerance.entries).flatMap { motion ->
+            methods.flatMap { method ->
+                listOf<StationResult>(
+                    StationResult.Added(summary(0, new = 1), motion, method),
+                    StationResult.Added(summary(3, new = 12, problems = reflections), motion, method),
+                    StationResult.Added(summary(4, new = 0, moved = true), motion, method),
+                    StationResult.Added(summary(5, new = 0, duplicateOf = 4), motion, method),
+                ) + StationRejection.entries.flatMap { reason ->
+                    complaints.map { StationResult.Rejected(reason, it, motion = motion, method = method) }
+                }
+            }
         }
         val notices = results.map { CaptureNotice.StationFinished(it) } + listOf(
             CaptureNotice.PossibleBrownOut(40, 9.6, 20),
@@ -313,7 +387,29 @@ class CaptureStringsTest {
             complete = true,
         )
         val two = listOf(record(0), record(1, 30.0))
-        return listOf(
+        val turned = listOf(
+            record(0, method = CaptureMethod.TURN_OBJECT),
+            record(1, method = CaptureMethod.TURN_OBJECT, duplicateOf = 0),
+        )
+        val repeated = StationResult.Added(summary(1, duplicateOf = 0), method = CaptureMethod.TURN_OBJECT)
+        fun CaptureState.turning(settled: Boolean = true, moved: Boolean = false) =
+            copy(method = CaptureMethod.TURN_OBJECT, objectSettled = settled, objectMoved = moved)
+        val turning = listOf(
+            ready().turning(settled = false),
+            ready().turning(),
+            ready(listOf(record(0, method = CaptureMethod.TURN_OBJECT))).turning(),
+            ready(listOf(record(0, method = CaptureMethod.TURN_OBJECT))).turning(moved = true),
+            ready(turned, model).turning().copy(lastStation = repeated),
+            ready(turned, model).turning(moved = true),
+            ready(turned, moving).turning(settled = false).copy(lastStation = repeated),
+            ready(turned, moving).turning(settled = false, moved = true),
+            ready(turned, moving).turning(moved = true),
+            // a complete map with turned stations, turning or walking now: the way back to the front
+            ready(turned, complete).turning(),
+            ready(turned, complete),
+            ready(turned, null).turning(),
+        )
+        return turning + listOf(
             CaptureState(),
             CaptureState(phase = CapturePhase.Connecting),
             ready().copy(phase = CapturePhase.Capturing, progress = StationProgress(3, 25), preview = null),

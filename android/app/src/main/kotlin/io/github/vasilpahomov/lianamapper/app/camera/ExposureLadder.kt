@@ -15,9 +15,12 @@ data class ExposureSetting(val exposureNs: Long, val iso: Int) {
  * The manual exposures a capture may use, and how to get from one to the next brighter or darker one.
  *
  * The exposure time stays within 5..33 ms: shorter than 5 ms and the 400 Hz PWM of the LEDs no longer averages
- * out, longer than 33 ms and the frame rate drops. A step is a factor of two in brightness. Going up, the
- * exposure time is raised first and the sensitivity only when the time is at its limit; going down, the
- * sensitivity is lowered first: the sensitivity stays as low as the wanted brightness allows.
+ * out, longer than 33 ms and the frame rate drops. The sensitivity goes up to [MAX_GAIN] times the lowest: bare
+ * LEDs need nowhere near that much (they are in the band at level 2..12 of 255 at 10 ms and the lowest
+ * sensitivity), and what more gain would show is the room, its noise and the false spots in it. A step is a factor
+ * of two in brightness. Going up, the exposure time is raised first and the sensitivity only when the time is at
+ * its limit; going down, the sensitivity is lowered first: the sensitivity stays as low as the wanted brightness
+ * allows.
  *
  * @param exposureRangeNs SENSOR_INFO_EXPOSURE_TIME_RANGE of the camera
  * @param isoRange SENSOR_INFO_SENSITIVITY_RANGE of the camera
@@ -26,7 +29,7 @@ class ExposureLadder(exposureRangeNs: LongRange, isoRange: IntRange) {
     val minExposureNs: Long
     val maxExposureNs: Long
     val minIso: Int = max(1, isoRange.first)
-    val maxIso: Int = max(minIso, isoRange.last)
+    val maxIso: Int = max(minIso, min(isoRange.last, minIso * MAX_GAIN))
 
     init {
         val lo = max(MIN_EXPOSURE_NS, exposureRangeNs.first)
@@ -81,6 +84,9 @@ class ExposureLadder(exposureRangeNs: LongRange, isoRange: IntRange) {
         /** just under the frame period of 30 fps */
         const val MAX_EXPOSURE_NS = 33_000_000L
         const val DEFAULT_EXPOSURE_NS = 10_000_000L
+
+        /** the highest sensitivity of the ladder, in multiples of the lowest one of the camera */
+        const val MAX_GAIN = 8
 
         private const val STEP = 2.0
         private const val NEGLIGIBLE = 1.26

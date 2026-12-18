@@ -4,6 +4,22 @@ import io.github.vasilpahomov.lianamapper.base.math.CameraIntrinsics
 import io.github.vasilpahomov.lianamapper.base.math.Pose
 import io.github.vasilpahomov.lianamapper.base.math.Vec3
 
+/** How the viewpoints of a session are reached. */
+enum class CaptureMethod {
+    /** the garland stays where it is and the user walks around it with the phone */
+    WALK_AROUND,
+
+    /**
+     * The phone stays on a tripod and the object is turned about a vertical axis between stations (by hand, on a
+     * turntable or a rotating stand). To the model this is the camera going around the object the other way: the
+     * same geometry, provided the axis is vertical and the object is rigid and still during a station. The
+     * gyroscope of the phone sees nothing of the turn. The accelerometer reads the same "up" at every station; a
+     * tilted axis shows only through the model, as a spread of the stations' "up" of about twice the tilt
+     * ([ReconWarning.GRAVITY_INCONSISTENT], with a looser limit than for a phone carried round the garland).
+     */
+    TURN_OBJECT,
+}
+
 /** How a station was shot; kept with the session so that a capture can be examined afterwards. */
 data class StationMeta(
     /** LED level the patterns were shown at, 1..255 */
@@ -25,6 +41,8 @@ data class StationMeta(
     val durationMs: Long = 0L,
     /** camera frames taken, including the rejected ones */
     val framesTaken: Int = 0,
+    /** how this viewpoint was reached: the phone carried to it, or the object turned in front of a fixed phone */
+    val method: CaptureMethod = CaptureMethod.WALK_AROUND,
 )
 
 /** Everything one viewpoint contributed. */
@@ -143,7 +161,11 @@ enum class ReconWarning {
     /** a registered station agrees with the model in too few of its observations */
     WEAK_STATION,
 
-    /** the "up" directions of the stations disagree: the accelerometer data cannot be trusted */
+    /**
+     * The "up" directions of the stations disagree: the accelerometer data cannot be trusted. With stations shot
+     * by [CaptureMethod.TURN_OBJECT] the phone does not move, and what disagrees is the axis the object was turned
+     * about: a tilted turntable, or an object set down differently after each turn.
+     */
     GRAVITY_INCONSISTENT,
 }
 
@@ -197,7 +219,16 @@ enum class AdviceKind {
     /** one station: a second one about [Advice.degrees] around the garland is needed before anything can be computed */
     SHOOT_SECOND_STATION,
 
-    /** move around the garland by [Advice.degrees]: positive = to the right (counter-clockwise seen from above) */
+    /**
+     * Move around the garland by [Advice.degrees]: positive = to the right (counter-clockwise seen from above).
+     * When the latest registered station was shot by [CaptureMethod.TURN_OBJECT], turn the object by that angle
+     * instead, the other way: positive = clockwise seen from above. The angle is then the turn from where the object
+     * stands now (the latest registered station, [Advice.stationId]) to the advised position, both counted as the
+     * net turn of the object from where it stood for the first registered turned station, and not wrapped: it may
+     * exceed 180 in magnitude, the way back past the start, so that the cable from the controller twists by half a
+     * turn at most. A registered station walked to in between moved the phone, not the object: the net turn does not
+     * change there, and the next turned station counts as shot from a tripod where that walked station stood.
+     */
     MOVE_AROUND,
 
     /** the stations are too close together: the angle between the views is small, depth is poorly determined */
@@ -215,10 +246,20 @@ enum class AdviceKind {
     /** the map is complete enough; further stations only refine it */
     COMPLETE,
 
-    /** optional: one more station at [Advice.degrees] would verify or improve the weakest part */
+    /**
+     * Optional: one more station [Advice.degrees] away, counted as for [MOVE_AROUND] (beyond 180 in magnitude
+     * when the object is turned), would verify or improve the weakest part.
+     */
     IMPROVE_ACCURACY,
 }
 
+/**
+ * [degrees]: the angle to the next station, signed as [AdviceKind.MOVE_AROUND] says; NaN when the advice has none.
+ * It lies in (-180, 180], except for [AdviceKind.MOVE_AROUND] and [AdviceKind.IMPROVE_ACCURACY] when the object is
+ * turned ([CaptureMethod.TURN_OBJECT]): those are the difference of net turns (from the first registered turned
+ * station), not wrapped, and may exceed 180 in magnitude. [stationId]: the station the advice is about or is
+ * measured from; -1 when none.
+ */
 data class Advice(val kind: AdviceKind, val degrees: Double = Double.NaN, val stationId: Int = -1)
 
 /** Number of azimuth sectors of [Guidance.sectorCoverage]. */

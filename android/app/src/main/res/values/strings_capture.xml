@@ -23,6 +23,7 @@
     <string name="capture_headline_adjusting">Adjusting the brightness…</string>
     <string name="capture_headline_syncing">Keep the garland in view: syncing with the camera…</string>
     <string name="capture_headline_updating">Updating the model…</string>
+    <string name="capture_headline_swaying">Wait until the object and the phone are still</string>
     <string name="capture_headline_led_count">The LED count changed from %1$d to %2$d: start a new session</string>
     <string name="capture_next">Next: %1$s</string>
     <string name="capture_two_sentences">%1$s. %2$s</string>
@@ -72,6 +73,32 @@
     <string name="capture_advice_improve_right">Optional: one more station about %1$d° to the right would make the map more accurate</string>
     <string name="capture_advice_improve_left">Optional: one more station about %1$d° to the left would make the map more accurate</string>
 
+    <!-- the same advice with the phone on a tripod and the object turned: the camera to the right around the
+         object is the object turned clockwise seen from above, its side facing the phone going to the left -->
+    <string name="capture_advice_turn_first">Put the phone on a tripod in front of the object and shoot the first station</string>
+    <string name="capture_advice_turn_second">Turn the object a little and shoot the second station</string>
+    <string name="capture_advice_turn_second_cw">Turn the object about %1$d° clockwise (near side to the left) and shoot the second station</string>
+    <string name="capture_advice_turn_second_ccw">Turn the object about %1$d° anticlockwise (near side to the right) and shoot the second station</string>
+    <string name="capture_advice_turn_move">Turn the object further the same way and shoot the next station</string>
+    <string name="capture_advice_turn_move_here">Turn the object just a little and shoot one more station</string>
+    <string name="capture_advice_turn_move_cw">Turn the object about %1$d° clockwise (near side to the left) and shoot</string>
+    <string name="capture_advice_turn_move_ccw">Turn the object about %1$d° anticlockwise (near side to the right) and shoot</string>
+    <string name="capture_advice_turn_parallax">The stations are too close together: turn the object further the same way</string>
+    <string name="capture_advice_turn_parallax_degrees">The stations are too close together: turn the object about %1$d° more the same way</string>
+    <string name="capture_advice_turn_not_registered">Station %1$d: not in the model. Turn the object to halfway between that station and its neighbour and shoot one more</string>
+    <string name="capture_advice_turn_not_registered_any">A station does not fit in: turn the object to halfway between that station and its neighbour and shoot one more</string>
+    <string name="capture_advice_turn_unreliable">The model is unreliable: stand the object upright and firm, then shoot more stations or start over</string>
+    <string name="capture_advice_turn_improve_cw">Optional: one more station after turning the object about %1$d° clockwise (near side to the left) from where it stands now would make the map more accurate</string>
+    <string name="capture_advice_turn_improve_ccw">Optional: one more station after turning the object about %1$d° anticlockwise (near side to the right) from where it stands now would make the map more accurate</string>
+    <!-- the picture moved during the aim and has come to rest: the turn the advice asked for may be done -->
+    <string name="capture_turn_done">The object has stopped: if you have turned it, shoot</string>
+    <!-- a map with a station shot by turning the object: its front is the side that faced the phone at this station -->
+    <string name="capture_turn_return_front">When you are done, turn the object back the way it stood for station %1$d: the side that faced the phone then is the front of the map</string>
+
+    <!-- a station that shows nearly the same view as an earlier one (its number) -->
+    <string name="capture_duplicate_walk">The view nearly repeats station %1$d: move to one side</string>
+    <string name="capture_duplicate_turn">The view nearly repeats station %1$d: turn the object to a new position</string>
+
     <!-- the walked turn against the advised one -->
     <string name="capture_walk_progress">Walked %1$d° of ~%2$d°</string>
     <string name="capture_walk_arrived">About there: aim and shoot</string>
@@ -83,6 +110,7 @@
     <string name="capture_hint_no_leds">No LEDs in view: point the camera at the garland</string>
     <string name="capture_hint_few_leds">Only a few LEDs in view: aim at the whole garland</string>
     <string name="capture_hint_dim_room">Dim the room: the background is too bright</string>
+    <string name="capture_hint_stray_light">Too much stray light from the garland: aim at the garland itself</string>
     <string name="capture_hint_too_bright">Too bright even at the lowest level: step back</string>
     <string name="capture_hint_too_dim">Too faint even at the highest level: come closer</string>
     <string name="capture_hint_step_back">Step back: the whole garland must fit in the frame</string>
@@ -92,7 +120,12 @@
     <!-- what went wrong at a station, as what to do -->
     <string name="capture_problem_no_leds">No LEDs found: point the camera at the garland and dim the room</string>
     <string name="capture_problem_too_few">Too few LEDs recognised: hold still and keep the whole garland in view</string>
-    <string name="capture_problem_moved">The phone moved: hold it still or rest it on something</string>
+    <string name="capture_problem_moved">The camera moved more than can be allowed for: hold the phone firmer, rest it on something or choose Hand-held in the settings</string>
+    <string name="capture_problem_moved_tripod">The tripod moved during the shot: check that it stands firm and shoot again</string>
+    <string name="capture_problem_moved_handheld">The camera moved too much even for hand-held shooting: hold the phone with both hands and press your elbows to your body</string>
+    <string name="capture_problem_moved_turn">The object was still swaying or the tripod was touched: wait until everything is still and shoot again</string>
+    <string name="capture_problem_shaken">The phone swayed during the shot: the station is added, but may be a little less accurate</string>
+    <string name="capture_problem_shaken_tripod">The tripod swayed during the shot: the station is added, but may be a little less accurate</string>
     <string name="capture_problem_timing">The frames got out of step with the garland: move closer to it and shoot again</string>
     <string name="capture_problem_bright_background">The background is bright: dim the room</string>
     <string name="capture_problem_overexposed">The LEDs are too bright: step back</string>
@@ -102,6 +135,9 @@
     <string name="capture_problem_short_no_leds">no LEDs</string>
     <string name="capture_problem_short_too_few">few LEDs</string>
     <string name="capture_problem_short_moved">phone moved</string>
+    <string name="capture_problem_short_moved_turn">object swayed</string>
+    <string name="capture_problem_short_shaken">phone swayed</string>
+    <string name="capture_problem_short_shaken_tripod">tripod swayed</string>
     <string name="capture_problem_short_timing">out of step</string>
     <string name="capture_problem_short_bright_background">bright room</string>
     <string name="capture_problem_short_overexposed">too bright</string>
@@ -126,6 +162,7 @@
     <string name="capture_warning_many_rejected">Many detections were thrown away: keep windows, mirrors and shiny ornaments out of the frame</string>
     <string name="capture_warning_weak_station">One station fits poorly: remove it or shoot again near it</string>
     <string name="capture_warning_gravity">The tilt sensor disagrees between stations: hold the phone still while shooting</string>
+    <string name="capture_warning_gravity_turn">The turning axis is tilted: the stand is not level or the object was set down differently. Level the stand and remove the stations shot before that, or start over</string>
 
     <!-- snackbars -->
     <plurals name="capture_notice_added">
@@ -203,6 +240,10 @@
     <string name="capture_azimuth_back">back</string>
     <string name="capture_azimuth_right">%1$d° right</string>
     <string name="capture_azimuth_left">%1$d° left</string>
+    <!-- the demo camera told as the virtual garland turned in front of a fixed camera -->
+    <string name="capture_demo_turned_none">The garland is not turned</string>
+    <string name="capture_demo_turned_cw">The garland is turned %1$d° clockwise</string>
+    <string name="capture_demo_turned_ccw">The garland is turned %1$d° anticlockwise</string>
 
     <!-- shutter -->
     <string name="capture_button_shoot">Shoot</string>
@@ -219,4 +260,6 @@
     <string name="capture_coverage_not_placed">Not in the model: %1$s</string>
     <string name="capture_coverage_you">You</string>
     <string name="capture_coverage_next">Next</string>
+    <string name="capture_coverage_description_turn">Top view of the object: how well each side is covered, the stations and the next view</string>
+    <string name="capture_coverage_next_turn">Next view</string>
 </resources>

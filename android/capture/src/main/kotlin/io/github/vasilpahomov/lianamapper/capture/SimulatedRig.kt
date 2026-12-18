@@ -65,6 +65,12 @@ data class SimRigConfig(
     val hasGyroscope: Boolean = true,
     /** where the camera stands at first, see [SimulatedRig.moveCamera] */
     val startAzimuthDeg: Double = -90.0,
+    /**
+     * The phone stands on a tripod and the object is turned instead (CaptureMethod.TURN_OBJECT). Turning the
+     * object by t is the camera going around it by -t: [SimulatedRig.walk] and [SimulatedRig.moveCamera] give the
+     * same frames and the same accelerometer as before, but the gyroscope keeps the heading of [startAzimuthDeg].
+     */
+    val fixedPhone: Boolean = false,
 
     /** of the network delays and the phase of the frames */
     val seed: Long = 1L,
@@ -125,7 +131,10 @@ class SimulatedRig(
         camera.restartShake()
     }
 
-    /** Walks around the garland by [degrees], counter-clockwise seen from above when positive. */
+    /**
+     * Walks around the garland by [degrees], counter-clockwise seen from above when positive. With
+     * [SimRigConfig.fixedPhone] the garland is turned instead, by as much clockwise: the same view.
+     */
     fun walk(degrees: Double) {
         val now = synchronized(lock) { view }
         moveCamera(now.azimuthDeg + degrees, now.distance, now.cameraHeight)
@@ -151,8 +160,13 @@ class SimulatedRig(
             GravityReading(view.station.upInCamera, if (moved) MOVED_SPREAD_DEG else config.gravitySpreadDeg, samples)
         }
 
-        // The camera keeps looking at the garland, so its heading turns by exactly the angle walked around it.
-        override fun headingDeg(): Double = if (config.hasGyroscope) azimuthDeg else Double.NaN
+        // The camera keeps looking at the garland, so its heading turns by exactly the angle walked around it; a
+        // phone that stands while the object turns does not turn at all.
+        override fun headingDeg(): Double = when {
+            !config.hasGyroscope -> Double.NaN
+            config.fixedPhone -> config.startAzimuthDeg
+            else -> azimuthDeg
+        }
     }
 
     companion object {

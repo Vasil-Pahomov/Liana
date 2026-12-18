@@ -85,6 +85,8 @@
     <string name="screen_capture_demo_position">Виртуальная камера: %1$s</string>
     <string name="screen_capture_walk_left_description">Обойти гирлянду на %1$d° влево</string>
     <string name="screen_capture_walk_right_description">Обойти гирлянду на %1$d° вправо</string>
+    <string name="screen_capture_turn_cw_description">Повернуть гирлянду на %1$d° по часовой стрелке (ближний край влево)</string>
+    <string name="screen_capture_turn_ccw_description">Повернуть гирлянду на %1$d° против часовой стрелки (ближний край вправо)</string>
     <string name="screen_capture_open_map">Карта</string>
     <string name="screen_capture_open_map_description">Открыть объёмную карту</string>
     <string name="screen_capture_stations">Ракурсы: %1$d</string>
@@ -109,6 +111,17 @@
     <string name="screen_capture_level">Уровень яркости</string>
     <string name="screen_capture_level_value">%1$d из %2$d</string>
     <string name="screen_capture_level_hint">Уменьшите яркость, если гирлянда мерцает или перезагружается во время съёмки.</string>
+    <string name="screen_capture_method">Способ съёмки</string>
+    <string name="screen_capture_method_walk">Обход</string>
+    <string name="screen_capture_method_turn">Поворот объекта</string>
+    <string name="screen_capture_method_walk_hint">Гирлянда стоит на месте, вы обходите её с телефоном.</string>
+    <string name="screen_capture_method_turn_hint">Телефон стоит на штативе. Между ракурсами поворачивайте объект так, как говорит подсказка, обычно на 20–30° (помогут метки на подставке), и ждите, пока он перестанет качаться. Подсказка попросит повернуть объект обратно раньше, чем провод перекрутится больше чем на пол-оборота.</string>
+    <string name="screen_capture_motion">Устойчивость камеры</string>
+    <string name="screen_capture_motion_tripod">Штатив</string>
+    <string name="screen_capture_motion_steady">С упором</string>
+    <string name="screen_capture_motion_handheld">С рук</string>
+    <string name="screen_capture_motion_hint">«С рук» мягче проверяет сдвиг камеры и чаще переснимает кадры, «Штатив» замечает малейший толчок. Действует со следующего ракурса.</string>
+    <string name="screen_capture_motion_turn_note">При повороте объекта телефон стоит на штативе: действуют проверки «Штатив».</string>
     <string name="screen_capture_pause">Приостановить съёмку</string>
     <string name="screen_capture_pause_hint">Гирлянда покажет свой обычный эффект, а съёмка продолжится, когда вы нажмёте «Продолжить».</string>
     <string name="screen_capture_clear">Начать заново</string>

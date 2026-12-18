@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.vasilpahomov.lianamapper.app.R
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.StationPose
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.capture.CapturePhase
@@ -36,10 +37,10 @@ import io.github.vasilpahomov.lianamapper.capture.StationRecord
 
 /**
  * One row per station: its number and place around the garland, the LEDs it decoded, how many were new and
- * how many it shares with the earlier ones, what the decoder complained about, and whether the model could use
- * it; a delete button asks for confirmation before [onRemove] (MappingController.removeStation) is called with
- * the station id. A plain column, not a lazy list: there are a dozen stations at most, and the caller may put it
- * into a scrolling sheet.
+ * how many it shares with the earlier ones, what the decoder complained about, whether it nearly repeats an
+ * earlier view, and whether the model could use it; a delete button asks for confirmation before [onRemove]
+ * (MappingController.removeStation) is called with the station id. A plain column, not a lazy list: there are a
+ * dozen stations at most, and the caller may put it into a scrolling sheet.
  */
 @Composable
 fun StationList(state: CaptureState, onRemove: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -102,10 +103,19 @@ private fun StationRow(
         pose.registered -> R.string.capture_station_registered
         else -> R.string.capture_station_not_registered
     }
-    val problems = summary.problems.map { CaptureTexts.problemShort(it).resolve() }.toMutableList()
+    val method = record.capture.meta.method
+    val problems = summary.problems.map { CaptureTexts.problemShort(it, method).resolve() }.toMutableList()
+    // the sway of the accelerometer is advice, not the decoder's complaint of a moved camera
     if (summary.phoneMoved && StationProblem.CAMERA_MOVED !in summary.problems) {
-        problems += CaptureTexts.problemShort(StationProblem.CAMERA_MOVED).resolve()
+        val shaken = if (method == CaptureMethod.TURN_OBJECT) {
+            R.string.capture_problem_short_shaken_tripod
+        } else {
+            R.string.capture_problem_short_shaken
+        }
+        problems += stringResource(shaken)
     }
+    // a view that nearly repeats an earlier one: the object was not turned, or the phone not moved
+    val duplicate = summary.duplicateOf?.let { CaptureTexts.duplicate(it, method).resolve() }
 
     ListItem(
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
@@ -135,6 +145,7 @@ private fun StationRow(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+                if (duplicate != null) Text(duplicate, color = MaterialTheme.colorScheme.error)
             }
         },
         trailingContent = {

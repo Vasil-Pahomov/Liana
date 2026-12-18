@@ -11,7 +11,9 @@ import io.github.vasilpahomov.lianamapper.app.ui.viewer.statusLabelRes
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
 import io.github.vasilpahomov.lianamapper.base.model.AimHint
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.LinkFailure
@@ -27,6 +29,7 @@ import io.github.vasilpahomov.lianamapper.capture.StationRejection
 import io.github.vasilpahomov.lianamapper.capture.StationResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -49,14 +52,28 @@ class CaptureTextsTest {
     @Test
     fun `every enum value has a text of its own`() {
         assertDistinct(AimHint.entries, CaptureTexts::aimHint)
-        assertDistinct(StationProblem.entries, CaptureTexts::problem)
-        assertDistinct(StationProblem.entries, CaptureTexts::problemShort)
+        for (motion in MotionTolerance.entries) assertDistinct(StationProblem.entries) { CaptureTexts.problem(it, motion) }
+        // a moved camera has its own words for each mode, and for a turned object
+        assertDistinct(MotionTolerance.entries) { CaptureTexts.problem(StationProblem.CAMERA_MOVED, it) }
+        assertDistinct(StationProblem.entries) { CaptureTexts.problem(it, method = CaptureMethod.TURN_OBJECT) }
+        val turned = CaptureTexts.problem(StationProblem.CAMERA_MOVED, method = CaptureMethod.TURN_OBJECT)
+        for (motion in MotionTolerance.entries) {
+            assertTrue(turned != CaptureTexts.problem(StationProblem.CAMERA_MOVED, motion), "$motion")
+        }
+        for (method in CaptureMethod.entries) {
+            assertDistinct(StationProblem.entries) { CaptureTexts.problemShort(it, method) }
+        }
         assertDistinct(StationRejection.entries, CaptureTexts::rejection)
-        assertDistinct(ReconWarning.entries, CaptureTexts::warning)
+        for (objectTurned in listOf(false, true)) {
+            assertDistinct(ReconWarning.entries) { CaptureTexts.warning(it, objectTurned) }
+        }
         assertDistinct(LinkFailure.entries) { CaptureTexts.linkFailure(it, "") }
         assertDistinct(InterruptReason.entries) { CaptureTexts.interruption(CapturePhase.Interrupted(it)) }
         assertDistinct(LedStatus.entries, CaptureTexts::ledStatus)
-        assertDistinct(AdviceKind.entries) { CaptureTexts.advice(Advice(it, degrees = 30.0, stationId = 2)) }
+        for (method in CaptureMethod.entries) {
+            assertDistinct(AdviceKind.entries) { CaptureTexts.advice(Advice(it, 30.0, stationId = 2), method) }
+        }
+        assertDistinct(CaptureMethod.entries) { CaptureTexts.duplicate(1, it) }
     }
 
     @Test
@@ -117,8 +134,11 @@ class CaptureTextsTest {
             ),
             withProblem,
         )
-        val moved = CaptureTexts.notice(CaptureNotice.StationFinished(StationResult.Added(summary(0, moved = true))))
-        assertEquals(res(R.string.capture_problem_moved), (moved as UiText.Res).args[1])
+        // the sway of the accelerometer is advice of its own, not the decoder's moved camera, whatever the mode
+        for (motion in listOf<MotionTolerance?>(null) + MotionTolerance.entries) {
+            val moved = CaptureTexts.notice(CaptureNotice.StationFinished(StationResult.Added(summary(0, moved = true), motion)))
+            assertEquals(res(R.string.capture_problem_shaken), (moved as UiText.Res).args[1], "$motion")
+        }
     }
 
     @Test
@@ -128,6 +148,18 @@ class CaptureTextsTest {
             res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved)),
             CaptureTexts.notice(CaptureNotice.StationFinished(unusable)),
         )
+        // a moved camera is told by how still the station was shot: a knocked tripod, or a hold to make steadier
+        assertEquals(
+            res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved_tripod)),
+            CaptureTexts.notice(CaptureNotice.StationFinished(unusable.copy(motion = MotionTolerance.TRIPOD))),
+        )
+        assertEquals(
+            res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved_handheld)),
+            CaptureTexts.notice(CaptureNotice.StationFinished(unusable.copy(motion = MotionTolerance.HANDHELD))),
+        )
+        // the guidance card says the same as the snackbar
+        val shown = ready().copy(motion = MotionTolerance.TRIPOD, lastStation = unusable.copy(motion = MotionTolerance.TRIPOD))
+        assertTrue(res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved_tripod)) in CaptureTexts.guidance(shown).details)
         val timeout = StationResult.Rejected(StationRejection.LINK_TIMEOUT)
         assertEquals(
             res(R.string.capture_notice_rejected, res(R.string.capture_rejection_link_timeout)),
@@ -135,6 +167,22 @@ class CaptureTextsTest {
         )
         val brownOut = CaptureTexts.notice(CaptureNotice.PossibleBrownOut(level = 40, estimatedCurrentA = 9.4, suggestedLevel = 20))
         assertEquals(res(R.string.capture_notice_brown_out, 40, 9.4, 20), brownOut)
+    }
+
+    @Test
+    fun `a rejected station is worded by the steadiness it was shot with, not by the setting of the moment`() {
+        // shot with steady hands, then the user switched to hand-held before reading what became of it
+        val steady = StationResult.Rejected(StationRejection.ABORTED, listOf(StationProblem.CAMERA_MOVED), motion = MotionTolerance.STEADY)
+        val expected = res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved))
+        val state = ready().copy(motion = MotionTolerance.HANDHELD, lastStation = steady)
+        assertTrue(expected in CaptureTexts.guidance(state).details)
+        assertEquals(expected, CaptureTexts.notice(CaptureNotice.StationFinished(steady)))
+        // and the other way round: shot hand-held, the setting back on steady hands
+        val handHeld = steady.copy(motion = MotionTolerance.HANDHELD)
+        val shaken = res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved_handheld))
+        assertTrue(shaken in CaptureTexts.guidance(ready().copy(motion = MotionTolerance.STEADY, lastStation = handHeld)).details)
+        // a station that never got far enough to have a mode is worded as one shot with steady hands
+        assertEquals(expected, CaptureTexts.notice(CaptureNotice.StationFinished(steady.copy(motion = null))))
     }
 
     // ---- the headline: one instruction, by priority ----
@@ -356,6 +404,266 @@ class CaptureTextsTest {
         assertEquals(res(R.string.capture_advice_improve), advice(AdviceKind.IMPROVE_ACCURACY))
     }
 
+    // ---- the object turned in front of a phone on a tripod ----
+
+    @Test
+    fun `turning the object, the camera to the right is the object turned clockwise`() {
+        fun advice(kind: AdviceKind, deg: Double = Double.NaN, id: Int = -1) =
+            CaptureTexts.advice(Advice(kind, deg, id), CaptureMethod.TURN_OBJECT)
+        // positive degrees send the camera to the right around the object (counter-clockwise seen from above);
+        // with the phone fixed the same view comes from the object turned clockwise, its near side to the left
+        assertEquals(res(R.string.capture_advice_turn_move_cw, 35), advice(AdviceKind.MOVE_AROUND, 33.0, 0))
+        assertEquals(res(R.string.capture_advice_turn_move_ccw, 35), advice(AdviceKind.MOVE_AROUND, -33.0, 0))
+        assertEquals(res(R.string.capture_advice_turn_move_here), advice(AdviceKind.MOVE_AROUND, 2.4, 0))
+        assertEquals(res(R.string.capture_advice_turn_move), advice(AdviceKind.MOVE_AROUND))
+        assertEquals(res(R.string.capture_advice_turn_second_cw, 25), advice(AdviceKind.SHOOT_SECOND_STATION, 25.0))
+        assertEquals(res(R.string.capture_advice_turn_second_ccw, 25), advice(AdviceKind.SHOOT_SECOND_STATION, -25.0))
+        assertEquals(res(R.string.capture_advice_turn_second), advice(AdviceKind.SHOOT_SECOND_STATION))
+        assertEquals(res(R.string.capture_advice_turn_improve_cw, 40), advice(AdviceKind.IMPROVE_ACCURACY, 41.0, 2))
+        assertEquals(res(R.string.capture_advice_turn_improve_ccw, 40), advice(AdviceKind.IMPROVE_ACCURACY, -38.0, 2))
+        assertEquals(res(R.string.capture_advice_improve), advice(AdviceKind.IMPROVE_ACCURACY))
+        assertEquals(res(R.string.capture_advice_turn_parallax_degrees, 30), advice(AdviceKind.MORE_PARALLAX, 30.0))
+        assertEquals(res(R.string.capture_advice_turn_parallax), advice(AdviceKind.MORE_PARALLAX))
+        assertEquals(res(R.string.capture_advice_turn_first), advice(AdviceKind.SHOOT_FIRST_STATION))
+        val notRegistered = advice(AdviceKind.STATION_NOT_REGISTERED, id = 3)
+        assertEquals(res(R.string.capture_advice_turn_not_registered, 4), notRegistered)
+        assertEquals(res(R.string.capture_advice_turn_not_registered_any), advice(AdviceKind.STATION_NOT_REGISTERED))
+        assertEquals(res(R.string.capture_advice_turn_unreliable), advice(AdviceKind.MODEL_UNRELIABLE))
+        // the reminder to turn the object back is a line of its own, under the general headline
+        assertEquals(res(R.string.capture_advice_complete), advice(AdviceKind.COMPLETE))
+    }
+
+    @Test
+    fun `a turn of the object beyond half a turn is told as it is, a walk the shorter way`() {
+        // the model counts the net turn of a turned object: back past the start rather than on round the circle
+        val turning = CaptureMethod.TURN_OBJECT
+        val back = Advice(AdviceKind.MOVE_AROUND, degrees = -208.0, stationId = 4)
+        assertEquals(res(R.string.capture_advice_turn_move_ccw, 210), CaptureTexts.advice(back, turning))
+        val improve = Advice(AdviceKind.IMPROVE_ACCURACY, degrees = 199.0, stationId = 4)
+        assertEquals(res(R.string.capture_advice_turn_improve_cw, 200), CaptureTexts.advice(improve, turning))
+        // walking, the other way round reaches the same view in fewer steps
+        assertEquals(res(R.string.capture_advice_move_right, 150), CaptureTexts.advice(back))
+        assertEquals(res(R.string.capture_advice_improve_left, 160), CaptureTexts.advice(improve))
+    }
+
+    @Test
+    fun `the method of the moment words the guidance, without a walked turn`() {
+        val advice = listOf(Advice(AdviceKind.MOVE_AROUND, 35.0, 1))
+        val recon = reconstruction(listOf(pose(0, -90.0), pose(1, -60.0)), advice)
+        val two = listOf(record(0, method = CaptureMethod.TURN_OBJECT), record(1, method = CaptureMethod.TURN_OBJECT))
+        val turning = ready(two, recon).copy(method = CaptureMethod.TURN_OBJECT, objectSettled = true)
+        val guidance = CaptureTexts.guidance(turning)
+        assertEquals(res(R.string.capture_advice_turn_move_cw, 35), guidance.headline)
+        assertEquals(GuidanceTone.ACTION, guidance.tone)
+        // the gyroscope of a phone on a tripod measures nothing: no "walked", no "about there"
+        val headed = CaptureTexts.guidance(turning.copy(headingChangeDeg = 33.0))
+        assertEquals(res(R.string.capture_advice_turn_move_cw, 35), headed.headline)
+        assertTrue(headed.details.none { idOf(it) == R.string.capture_walk_progress })
+        // the same stations, walking again
+        val walking = turning.copy(method = CaptureMethod.WALK_AROUND)
+        assertEquals(res(R.string.capture_advice_move_right, 35), CaptureTexts.headline(walking))
+    }
+
+    @Test
+    fun `a turned object is waited for until it stops swaying`() {
+        val one = listOf(record(0, method = CaptureMethod.TURN_OBJECT))
+        val swaying = ready(one).copy(method = CaptureMethod.TURN_OBJECT, objectSettled = false)
+        val guidance = CaptureTexts.guidance(swaying)
+        assertEquals(res(R.string.capture_headline_swaying), guidance.headline)
+        assertEquals(GuidanceTone.WAIT, guidance.tone)
+        val second = res(R.string.capture_advice_turn_second_cw, 30)
+        assertTrue(res(R.string.capture_next, second) in guidance.details)
+        assertEquals(second, CaptureTexts.headline(swaying.copy(objectSettled = true)))
+        // walking around, the picture moves with the hand: the shutter does not wait for still LEDs
+        val walking = swaying.copy(method = CaptureMethod.WALK_AROUND)
+        assertEquals(res(R.string.capture_advice_second_right, 30), CaptureTexts.headline(walking))
+        // the level and the timing come first, as before
+        val adjusting = swaying.copy(levelSettled = false)
+        assertEquals(res(R.string.capture_headline_adjusting), CaptureTexts.headline(adjusting))
+    }
+
+    @Test
+    fun `before the first station the tripod keeps the headline and the wait goes under it`() {
+        // the phone may still be in the hand: "put it on a tripod" says more than "wait"
+        val swaying = ready().copy(method = CaptureMethod.TURN_OBJECT, objectSettled = false)
+        val guidance = CaptureTexts.guidance(swaying)
+        assertEquals(res(R.string.capture_advice_turn_first), guidance.headline)
+        assertEquals(GuidanceTone.ACTION, guidance.tone)
+        assertEquals(listOf<UiText>(res(R.string.capture_headline_swaying)), guidance.details)
+        // still: nothing to wait for
+        assertEquals(emptyList<UiText>(), CaptureTexts.guidance(swaying.copy(objectSettled = true)).details)
+        // walking, the shutter does not wait for a still picture
+        val walking = CaptureTexts.guidance(swaying.copy(method = CaptureMethod.WALK_AROUND))
+        assertEquals(emptyList<UiText>(), walking.details)
+    }
+
+    @Test
+    fun `once the picture has moved and is still again, the turn is taken as done`() {
+        val advice = listOf(Advice(AdviceKind.MOVE_AROUND, 35.0, 1), Advice(AdviceKind.IMPROVE_ACCURACY))
+        val recon = reconstruction(listOf(pose(0, -90.0), pose(1, -60.0)), advice)
+        val two = listOf(record(0, method = CaptureMethod.TURN_OBJECT), record(1, method = CaptureMethod.TURN_OBJECT))
+        val still = ready(two, recon).copy(method = CaptureMethod.TURN_OBJECT, objectSettled = true)
+        // nothing has moved since the last station: the object is still to be turned
+        assertEquals(res(R.string.capture_advice_turn_move_cw, 35), CaptureTexts.headline(still))
+        // the spots moved and stand still again: shoot, with how far to turn under it as the reminder
+        val turned = CaptureTexts.guidance(still.copy(objectMoved = true))
+        assertEquals(res(R.string.capture_turn_done), turned.headline)
+        assertEquals(GuidanceTone.ACTION, turned.tone)
+        assertEquals(
+            listOf<UiText>(res(R.string.capture_advice_turn_move_cw, 35), res(R.string.capture_advice_improve)),
+            turned.details,
+        )
+        // still moving: the wait comes first
+        val moving = still.copy(objectMoved = true, objectSettled = false)
+        assertEquals(res(R.string.capture_headline_swaying), CaptureTexts.headline(moving))
+        // a station that did not fit in is filled by a turn as well
+        val gap = reconstruction(
+            listOf(pose(0, -90.0), pose(1, null)),
+            listOf(Advice(AdviceKind.STATION_NOT_REGISTERED, stationId = 1)),
+        )
+        val filled = CaptureTexts.guidance(still.copy(reconstruction = gap, objectMoved = true))
+        assertEquals(res(R.string.capture_turn_done), filled.headline)
+        assertEquals(res(R.string.capture_advice_turn_not_registered, 2), filled.details.first())
+        // walking, the picture moves with the hand all the time: the advice stays
+        val walking = still.copy(method = CaptureMethod.WALK_AROUND, objectMoved = true)
+        assertEquals(res(R.string.capture_advice_move_right, 35), CaptureTexts.headline(walking))
+        // the first station needs no turn
+        val first = ready().copy(method = CaptureMethod.TURN_OBJECT, objectSettled = true, objectMoved = true)
+        assertEquals(res(R.string.capture_advice_turn_first), CaptureTexts.headline(first))
+    }
+
+    @Test
+    fun `a complete map of a turned object ends with turning it back to the front`() {
+        val recon = reconstruction(
+            listOf(pose(0, -90.0), pose(1, -60.0), pose(2, -30.0)),
+            listOf(Advice(AdviceKind.COMPLETE), Advice(AdviceKind.IMPROVE_ACCURACY, 40.0, 2)),
+            complete = true,
+        )
+        val turned = (0..2).map { record(it, method = CaptureMethod.TURN_OBJECT) }
+        val state = ready(turned, recon).copy(
+            method = CaptureMethod.TURN_OBJECT,
+            objectSettled = true,
+            preview = preview(AimHint.STRAY_LIGHT),
+        )
+        val guidance = CaptureTexts.guidance(state)
+        assertEquals(res(R.string.capture_advice_complete), guidance.headline)
+        assertEquals(GuidanceTone.DONE, guidance.tone)
+        // the optional station counts from where the object stands now; the way back to the front comes after
+        // it, the last of the advice
+        val back = res(R.string.capture_turn_return_front, 1)
+        val improve = res(R.string.capture_advice_turn_improve_cw, 40)
+        assertEquals(listOf<UiText>(improve, back, res(R.string.capture_hint_stray_light)), guidance.details)
+        // after a turned station the object stands turned, whatever the method of the moment
+        val walking = state.copy(method = CaptureMethod.WALK_AROUND)
+        assertEquals(res(R.string.capture_advice_complete), CaptureTexts.headline(walking))
+        assertTrue(back in CaptureTexts.guidance(walking).details)
+        val mixed = ready(listOf(record(0), record(1), record(2, method = CaptureMethod.TURN_OBJECT)), recon)
+        assertTrue(back in CaptureTexts.guidance(mixed).details)
+        // nothing was turned: nothing to turn back, even with turning chosen now
+        val walked = ready(listOf(record(0), record(1), record(2)), recon)
+            .copy(method = CaptureMethod.TURN_OBJECT, objectSettled = true)
+        assertTrue(CaptureTexts.guidance(walked).details.none { idOf(it) == R.string.capture_turn_return_front })
+        // the front is the first station of the model: after station 1 was removed, station 2
+        val removed = reconstruction(
+            listOf(pose(1, -90.0), pose(2, -60.0)),
+            listOf(Advice(AdviceKind.COMPLETE)),
+            complete = true,
+        )
+        val rest = state.copy(stations = turned.drop(1), reconstruction = removed, preview = preview())
+        assertEquals(res(R.string.capture_turn_return_front, 2), CaptureTexts.guidance(rest).details.last())
+        // not while a new model is computed: the map may not be complete any more
+        assertTrue(CaptureTexts.guidance(state.copy(reconstructing = true)).details.none { it == back })
+    }
+
+    @Test
+    fun `a moved camera of a turned object is the object swaying or the tripod touched`() {
+        val moved = StationResult.Rejected(
+            StationRejection.UNUSABLE,
+            listOf(StationProblem.CAMERA_MOVED),
+            motion = MotionTolerance.STEADY,
+            method = CaptureMethod.TURN_OBJECT,
+        )
+        val expected = res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved_turn))
+        assertEquals(expected, CaptureTexts.notice(CaptureNotice.StationFinished(moved)))
+        // worded by how the station was shot, not by the setting of the moment
+        assertTrue(expected in CaptureTexts.guidance(ready().copy(lastStation = moved)).details)
+        val walked = moved.copy(method = CaptureMethod.WALK_AROUND)
+        assertEquals(
+            res(R.string.capture_notice_rejected, res(R.string.capture_problem_moved)),
+            CaptureTexts.notice(CaptureNotice.StationFinished(walked)),
+        )
+        assertEquals(
+            res(R.string.capture_problem_short_moved_turn),
+            CaptureTexts.problemShort(StationProblem.CAMERA_MOVED, CaptureMethod.TURN_OBJECT),
+        )
+
+        // the sway of the accelerometer: the tripod, not the hand
+        val shaken = StationResult.Added(summary(0, moved = true), method = CaptureMethod.TURN_OBJECT)
+        val onTripod = CaptureTexts.notice(CaptureNotice.StationFinished(shaken)) as UiText.Res
+        assertEquals(res(R.string.capture_problem_shaken_tripod), onTripod.args[1])
+        val inHand = CaptureTexts.notice(CaptureNotice.StationFinished(shaken.copy(method = null))) as UiText.Res
+        assertEquals(res(R.string.capture_problem_shaken), inHand.args[1])
+    }
+
+    @Test
+    fun `a view that repeats an earlier one is pointed out`() {
+        val repeated = summary(2, new = 0, shared = 118, duplicateOf = 1)
+        val turned = StationResult.Added(repeated, method = CaptureMethod.TURN_OBJECT)
+        assertEquals(
+            res(
+                R.string.capture_two_sentences,
+                UiText.Plural(R.plurals.capture_notice_added, 0, listOf(3, 0, 118)),
+                res(R.string.capture_duplicate_turn, 2),
+            ),
+            CaptureTexts.notice(CaptureNotice.StationFinished(turned)),
+        )
+        val walked = CaptureTexts.notice(CaptureNotice.StationFinished(turned.copy(method = CaptureMethod.WALK_AROUND)))
+        assertEquals(res(R.string.capture_duplicate_walk, 2), (walked as UiText.Res).args[1])
+        // it adds nothing, so it comes before the decoder's complaint
+        val complained = turned.copy(summary = repeated.copy(problems = listOf(StationProblem.REFLECTIONS)))
+        val both = CaptureTexts.notice(CaptureNotice.StationFinished(complained)) as UiText.Res
+        assertEquals(res(R.string.capture_duplicate_turn, 2), both.args[1])
+
+        // the guidance card keeps it until the next station, worded by how the station was shot
+        val stations = listOf(
+            record(0, method = CaptureMethod.TURN_OBJECT),
+            record(1, method = CaptureMethod.TURN_OBJECT),
+            record(2, method = CaptureMethod.TURN_OBJECT, duplicateOf = 1),
+        )
+        val state = ready(stations).copy(method = CaptureMethod.TURN_OBJECT, objectSettled = true, lastStation = turned)
+        val note = res(R.string.capture_duplicate_turn, 2)
+        assertTrue(note in CaptureTexts.guidance(state).details)
+        assertTrue(note in CaptureTexts.guidance(state.copy(method = CaptureMethod.WALK_AROUND)).details)
+        // not once the station is removed, nor when the list summarised again finds no repeat
+        assertTrue(note !in CaptureTexts.guidance(state.copy(stations = stations.take(2))).details)
+        val summarisedAgain = stations.take(2) + record(2, method = CaptureMethod.TURN_OBJECT)
+        assertTrue(note !in CaptureTexts.guidance(state.copy(stations = summarisedAgain)).details)
+    }
+
+    @Test
+    fun `the gravity warning of a turned object is about the axis it turns on`() {
+        val gravity = ReconWarning.GRAVITY_INCONSISTENT
+        assertEquals(res(R.string.capture_warning_gravity_turn), CaptureTexts.warning(gravity, objectTurned = true))
+        assertEquals(res(R.string.capture_warning_gravity), CaptureTexts.warning(gravity))
+        val advice = listOf(Advice(AdviceKind.MOVE_AROUND, 30.0, 1))
+        val both = reconstruction(listOf(pose(0, -90.0), pose(1, -60.0)), advice)
+        val mixed = listOf(record(0), record(1, method = CaptureMethod.TURN_OBJECT))
+        assertTrue(CaptureTexts.registeredStationTurned(ready(mixed, both)))
+        assertFalse(CaptureTexts.registeredStationTurned(ready(listOf(record(0), record(1)), both)))
+        // as in the reconstruction, a turned station the model left out does not loosen the limit: the warning
+        // is then about the hold of the phone
+        val leftOut = reconstruction(listOf(pose(0, -90.0), pose(1, null)), advice)
+        assertFalse(CaptureTexts.registeredStationTurned(ready(mixed, leftOut)))
+        assertFalse(CaptureTexts.registeredStationTurned(ready(mixed)))
+        // the reminder to turn the object back counts every turned station, registered or not
+        assertTrue(CaptureTexts.anyStationTurned(ready(mixed, leftOut)))
+        assertFalse(CaptureTexts.anyStationTurned(ready(listOf(record(0), record(1)), both)))
+        // the setting alone says nothing about the stations already shot
+        val choice = ready().copy(method = CaptureMethod.TURN_OBJECT)
+        assertFalse(CaptureTexts.registeredStationTurned(choice))
+        assertFalse(CaptureTexts.anyStationTurned(choice))
+    }
+
     @Test
     fun `walk texts`() {
         assertEquals(res(R.string.capture_walk_progress, 18, 35), CaptureTexts.walk(WalkProgress(18.0, 35.0)))
@@ -377,6 +685,18 @@ class CaptureTextsTest {
         assertEquals(res(R.string.capture_azimuth_back), CaptureTexts.azimuth(90.0))
         assertEquals(res(R.string.capture_azimuth_left, 170), CaptureTexts.azimuth(100.0))
         assertEquals(res(R.string.capture_none), CaptureTexts.azimuth(Double.NaN))
+    }
+
+    @Test
+    fun `the demo garland is turned clockwise where the camera would stand to the right`() {
+        assertEquals(res(R.string.capture_demo_turned_none), CaptureTexts.demoTurned(-90.0))
+        assertEquals(res(R.string.capture_demo_turned_none), CaptureTexts.demoTurned(-88.0))
+        assertEquals(res(R.string.capture_demo_turned_cw, 30), CaptureTexts.demoTurned(-60.0))
+        assertEquals(res(R.string.capture_demo_turned_ccw, 30), CaptureTexts.demoTurned(-120.0))
+        // the demo camera walks on without wrapping; the turn is told within half a turn, as the model sees it
+        assertEquals(res(R.string.capture_demo_turned_ccw, 150), CaptureTexts.demoTurned(120.0))
+        assertEquals(res(R.string.capture_demo_turned_cw, 30), CaptureTexts.demoTurned(300.0))
+        assertEquals(res(R.string.capture_none), CaptureTexts.demoTurned(Double.NaN))
     }
 
     @Test

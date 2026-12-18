@@ -1,8 +1,11 @@
 package io.github.vasilpahomov.lianamapper.capture
 
 import io.github.vasilpahomov.lianamapper.base.math.CameraIntrinsics
+import io.github.vasilpahomov.lianamapper.base.model.Blob
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedPattern
 import io.github.vasilpahomov.lianamapper.base.model.MappingSession
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.PreviewAnalyzer
 import io.github.vasilpahomov.lianamapper.base.model.PreviewStats
 import io.github.vasilpahomov.lianamapper.base.model.Reconstruction
@@ -72,8 +75,9 @@ class MappingController(
     private val worker: CoroutineDispatcher = Dispatchers.Default,
     private val config: CaptureConfig = CaptureConfig(),
     private val reconWorker: CoroutineDispatcher = worker,
+    private val log: CaptureLog = CaptureLog.NONE,
 ) {
-    private val _state = MutableStateFlow(CaptureState(currentBudgetA = config.currentBudgetA))
+    private val _state = MutableStateFlow(CaptureState(currentBudgetA = config.currentBudgetA, motion = config.decodeOptions.motion))
 
     /** The one source of truth for the UI. */
     val state: StateFlow<CaptureState> = _state.asStateFlow()
@@ -124,9 +128,12 @@ class MappingController(
     fun attachCamera(frames: FrameSource, gravity: GravitySource) = post(Msg.Attach(frames, gravity))
 
     /**
-     * The camera was carried to another view at once (the demo's walk): [CaptureState.levelSettled], and with it
-     * [CaptureState.readyToCapture], is false when this returns and stays so until a preview whose pair began
-     * after this call says otherwise. A phone walked by hand needs no call: its previews follow it.
+     * The camera was carried to another view at once (the demo's walk, or its turn of the garland):
+     * [CaptureState.levelSettled] and [CaptureState.objectSettled], and with them [CaptureState.readyToCapture], are
+     * false when this returns and stay so until previews whose pairs began after this call say otherwise.
+     * [CaptureState.objectMoved] is left to the previews: it compares the spots with those of the latest station,
+     * and the new view moves them. A phone walked by hand, or an object turned by hand, needs no call: the previews
+     * follow it.
      */
     fun cameraMoved() {
         if (!closed) views.moved()
@@ -158,6 +165,21 @@ class MappingController(
 
     /** Fixes the LED level (still capped by the budget); null gives it back to the calibration. */
     fun setLevelOverride(level: Int?) = post(Msg.Override(level))
+
+    /**
+     * How still the camera is held ([CaptureState.motion]): how much motion the decoder forgives and how much sway
+     * of the accelerometer a station may show before it is called moved. Takes effect at the next station; the
+     * stations shot so far keep the mode they were shot in.
+     */
+    fun setMotionTolerance(motion: MotionTolerance) = post(Msg.Motion(motion))
+
+    /**
+     * How the viewpoints are reached ([CaptureState.method]): the phone carried around the garland, or the object
+     * turned in front of a phone on a tripod. Takes effect at the next station; the stations shot so far keep the
+     * method they were shot with (StationMeta.method). [CaptureState.headingChangeDeg] is null from the moment
+     * [CaptureMethod.TURN_OBJECT] is chosen.
+     */
+    fun setCaptureMethod(method: CaptureMethod) = post(Msg.Method(method))
 
     /**
      * Shows a pattern for the viewer (one LED, a plane) and keeps it shown; needs no camera. Aiming stops while
@@ -210,13 +232,22 @@ class MappingController(
         class Restore(val stations: List<StationCapture>, val intrinsics: CameraIntrinsics, val ledCount: Int) : Msg
         class Budget(val amperes: Double) : Msg
         class Override(val level: Int?) : Msg
+        class Motion(val motion: MotionTolerance) : Msg
+        class Method(val method: CaptureMethod) : Msg
         class Show(val mask: ByteArray, val level: Int) : Msg
         data object Hide : Msg
         class Link(val event: LinkEvent) : Msg
         class Connected(val gen: Int, val info: DeviceInfo, val params: MappingParams) : Msg
         class LinkFailed(val gen: Int, val kind: Kind, val error: MapperLinkException) : Msg
         class Crashed(val gen: Int, val kind: Kind, val error: Throwable) : Msg
-        class StationDone(val gen: Int, val outcome: StationOutcome, val intrinsics: CameraIntrinsics, val headingReference: Int) : Msg
+        class StationDone(
+            val gen: Int,
+            val outcome: StationOutcome,
+            val intrinsics: CameraIntrinsics,
+            val headingReference: Int?,
+            val motion: MotionTolerance,
+            val method: CaptureMethod,
+        ) : Msg
         class ReconDone(val wanted: Int, val result: Result<Reconstruction>) : Msg
     }
 
@@ -244,6 +275,21 @@ class MappingController(
     /** grows with every [cameraMoved]; a preview counts only when its pair began under the present number */
     private val views = ViewGeneration(_state)
 
+    /**
+     * The view ([views]) the pair of [CaptureState.preview] began under: a preview of the view before a jump does
+     * not show where the spots stand for a station shot now. Written by the aiming loop with the preview.
+     */
+    @Volatile
+    private var previewView = -1
+
+    /**
+     * The spots of the last pair analysed before the shutter of the latest station added, which
+     * [CaptureState.objectMoved] compares the previews with; null when there is no such station (none yet, or the
+     * list restored, cleared or shortened since) or no such pair. Written by the actor, read by the aiming loop.
+     */
+    @Volatile
+    private var turnReference: List<Blob>? = null
+
     // Everything below is touched by the actor coroutine only; the activities it starts get what they need as
     // arguments and report back through the inbox.
     private lateinit var actorScope: CoroutineScope
@@ -269,6 +315,9 @@ class MappingController(
 
     /** the [Camera.headingReference] of the latest camera attached */
     private var headingReferences = 0
+
+    /** the spots before the shutter of the running station: [turnReference] once it is added */
+    private var shotSpots: List<Blob>? = null
 
     // Started undispatched and declared last: the subscription to the link events exists before the constructor
     // returns, and every field above is initialised when the body runs.
@@ -345,7 +394,10 @@ class MappingController(
                 camera = Camera(msg.frames, msg.gravity, ++headingReferences)
                 gate = g
                 _state.update {
-                    it.copy(cameraAttached = true, preview = null, levelSettled = false, headingChangeDeg = null, link = health(g))
+                    it.copy(
+                        cameraAttached = true, preview = null, levelSettled = false, objectSettled = false,
+                        objectMoved = false, headingChangeDeg = null, link = health(g),
+                    )
                 }
                 enterMode()
             }
@@ -361,7 +413,8 @@ class MappingController(
                     leveled(
                         it.copy(
                             cameraAttached = false, phase = phase, progress = null, preview = null,
-                            levelSettled = false, headingChangeDeg = null, link = health(null),
+                            levelSettled = false, objectSettled = false, objectMoved = false, headingChangeDeg = null,
+                            link = health(null),
                         )
                     )
                 }
@@ -372,7 +425,11 @@ class MappingController(
                 val s = _state.value
                 val kept = s.stations.filter { it.capture.id != msg.id }
                 if (kept.size != s.stations.size) {
-                    setStations(kept.map { it.capture }, kept.map { it.headingReference }, s.intrinsics, s.sessionLedCount)
+                    forgetTurnReference()
+                    setStations(
+                        kept.map { it.capture }, kept.map { it.headingReference }, kept.map { it.motion },
+                        s.intrinsics, s.sessionLedCount,
+                    )
                 }
             }
             Msg.Clear -> replaceStations(emptyList(), null, 0)
@@ -387,6 +444,13 @@ class MappingController(
             }
             is Msg.Override -> {
                 _state.update { leveled(it.copy(levelOverride = msg.level?.coerceIn(1, 255))) }
+            }
+            // read when a station starts: a running one keeps the mode it started in
+            is Msg.Motion -> _state.update { it.copy(motion = msg.motion) }
+            // the same; and the gyroscope has nothing to say about an object turned in front of a still phone
+            is Msg.Method -> _state.update {
+                val turning = msg.method == CaptureMethod.TURN_OBJECT
+                it.copy(method = msg.method, headingChangeDeg = if (turning) null else it.headingChangeDeg)
             }
             is Msg.Show -> if (activityKind != Kind.STATION && fits(msg.mask)) {
                 pattern = Pattern(msg.mask, msg.level)
@@ -433,7 +497,9 @@ class MappingController(
                     else -> giveUp(LinkFailure.PROTOCOL, msg.error.toString())
                 }
             }
-            is Msg.StationDone -> if (finished(msg.gen)) stationDone(msg.outcome, msg.intrinsics, msg.headingReference)
+            is Msg.StationDone -> if (finished(msg.gen)) {
+                stationDone(msg.outcome, msg.intrinsics, msg.headingReference, msg.motion, msg.method)
+            }
             is Msg.ReconDone -> reconDone(msg)
         }
     }
@@ -496,25 +562,34 @@ class MappingController(
                 _state.update {
                     leveled(
                         it.copy(
-                            phase = CapturePhase.Standby, progress = null, shownPattern = shown,
-                            preview = null, levelSettled = false, headingChangeDeg = null,
+                            phase = CapturePhase.Standby, progress = null, shownPattern = shown, preview = null,
+                            levelSettled = false, objectSettled = false, objectMoved = false, headingChangeDeg = null,
                         )
                     )
                 }
                 launchActivity(Kind.PATTERN) { showPatterns(params) }
             }
             cam != null && g != null -> {
-                _state.update { leveled(it.copy(phase = CapturePhase.Aiming, progress = null, shownPattern = null)) }
+                // A new aim has no pair before its first one to compare the spots with. objectMoved compares them
+                // with the latest station instead: it is false already when aiming starts from another phase, and
+                // an aim begun anew while aiming (a link timeout) keeps what the last pair said, as the preview.
+                _state.update {
+                    leveled(
+                        it.copy(
+                            phase = CapturePhase.Aiming, progress = null, shownPattern = null, objectSettled = false,
+                        )
+                    )
+                }
                 launchActivity(Kind.AIMING) {
-                    AimingLoop(link, clock, cam.frames, analyzer, g, worker, config, params, AimHost(cam, g)).run()
+                    AimingLoop(link, clock, cam.frames, analyzer, g, worker, config, params, AimHost(cam, g), log).run()
                 }
             }
             else -> {
                 _state.update {
                     leveled(
                         it.copy(
-                            phase = CapturePhase.Standby, progress = null, shownPattern = null,
-                            preview = null, levelSettled = false, headingChangeDeg = null,
+                            phase = CapturePhase.Standby, progress = null, shownPattern = null, preview = null,
+                            levelSettled = false, objectSettled = false, objectMoved = false, headingChangeDeg = null,
                         )
                     )
                 }
@@ -573,7 +648,26 @@ class MappingController(
     private fun holdIntervalMs(params: MappingParams): Long =
         minOf(config.holdIntervalMs, params.timeoutMs / 3L).coerceAtLeast(MIN_HOLD_INTERVAL_MS)
 
+    /**
+     * One aim: a new one for every aiming loop, so the spots of a pair are compared with those of the pair before
+     * only within one aim ([CaptureState.objectSettled]). [CaptureState.objectMoved] compares them with those of the
+     * latest station ([turnReference]) in every aim.
+     */
     private inner class AimHost(private val cam: Camera, private val g: FrameGate) : AimingLoop.Host {
+        // Touched by the aiming loop only, one preview after another.
+        /** the spots of the pair before and the view it began under; null before the first pair of this aim */
+        private var lastBlobs: List<Blob>? = null
+        private var lastView = 0
+
+        /** pairs in a row whose spots stood where those of the pair before them stood */
+        private var stillPairs = 0
+
+        /** what the log last said about the object: settled or not */
+        private var loggedSettled = false
+
+        /** what the log last said about the spots against the latest station: moved or not; null: nothing yet */
+        private var loggedMoved: Boolean? = null
+
         override fun level(): Int = _state.value.level.coerceAtLeast(1)
 
         override fun levelCap(): Int = _state.value.levelCap.coerceAtLeast(1)
@@ -582,14 +676,20 @@ class MappingController(
 
         override fun onPreview(stats: PreviewStats, level: Int, exposureStep: Int, view: Int) {
             val heading = cam.gravity.headingDeg()
+            val settled = objectSettledAfter(stats, view)
+            val reference = turnReference
+            val moved = reference != null && movedSince(reference, stats)
             // A pair that began before a jump (cameraMoved) may show the old view: it does not settle the aim.
             views.publish(view) { s, sameView ->
                 if (s.phase != CapturePhase.Aiming) return@publish s
+                previewView = view
                 val cap = s.levelCap.coerceAtLeast(1)
                 val next = (s.levelOverride ?: stats.suggestedLevel).coerceIn(1, cap)
                 // a heading of another zero would give an arbitrary angle: none rather than a wrong one
                 val last = s.stations.lastOrNull()?.takeIf { it.headingReference == cam.headingReference }
                 val from = last?.capture?.meta?.headingDeg ?: Double.NaN
+                // the phone stands still while the object is turned: the gyroscope says nothing of the turn
+                val turn = if (s.method == CaptureMethod.TURN_OBJECT) Double.NaN else headingChangeDeg(from, heading)
                 // Written before the state it belongs to is published: the actor computes the level from it, and
                 // on a scope with several threads an update of the budget in between would undo this one.
                 if (s.levelOverride == null) autoLevel = next
@@ -598,9 +698,64 @@ class MappingController(
                     level = next,
                     estimatedCurrentA = currentAt(s.params, next),
                     levelSettled = sameView && next == level && exposureStep == 0,
-                    headingChangeDeg = headingChangeDeg(from, heading).takeIf { it.isFinite() },
+                    objectSettled = sameView && settled,
+                    // Whatever the view: the spots of this pair against those of the latest station. Not when the
+                    // station compared with is no longer the reference (taken out meanwhile).
+                    objectMoved = moved && turnReference === reference,
+                    headingChangeDeg = turn.takeIf { it.isFinite() },
                 )
             }
+        }
+
+        /** Whether the spots of [stats] no longer stand where they stood before the latest station: [reference]. */
+        private fun movedSince(reference: List<Blob>, stats: PreviewStats): Boolean {
+            val shift = spotShift(reference, stats.blobs, config.settledSpots, config.settledMatchPx)
+            val moved = !sameSpots(shift, config)
+            // Said when it changes, with a turned object only, as whether it is settled.
+            if (moved != loggedMoved && _state.value.method == CaptureMethod.TURN_OBJECT) {
+                log.line(
+                    if (moved) {
+                        "aim spots moved since the last station: matched ${shift.matched}/${shift.compared}" +
+                            " median ${CaptureLog.num(shift.medianShiftPx)} px"
+                    } else {
+                        "aim spots stand as at the last station"
+                    },
+                )
+                loggedMoved = moved
+            }
+            return moved
+        }
+
+        /**
+         * Compares the spots of the pair just analysed with those of the pair before it and tells whether they have
+         * stood still for [CaptureConfig.settledPairs] pairs in a row. Pairs that began under different views (a
+         * [cameraMoved] in between) are not compared: the count starts again.
+         */
+        private fun objectSettledAfter(stats: PreviewStats, view: Int): Boolean {
+            val before = lastBlobs
+            val shift = if (before != null && lastView == view) {
+                spotShift(before, stats.blobs, config.settledSpots, config.settledMatchPx)
+            } else {
+                null
+            }
+            val still = shift != null && stoodStill(shift, config)
+            stillPairs = if (still) stillPairs + 1 else 0
+            lastBlobs = stats.blobs
+            lastView = view
+            val settled = stillPairs >= config.settledPairs
+            // Said when it changes, with a turned object only: a phone in the hand never stands still for long.
+            if (settled != loggedSettled && _state.value.method == CaptureMethod.TURN_OBJECT) {
+                log.line(
+                    if (settled) {
+                        "aim object settled"
+                    } else {
+                        "aim object moving: matched ${shift?.matched ?: 0}/${shift?.compared ?: 0}" +
+                            " median ${CaptureLog.num(shift?.medianShiftPx ?: Double.NaN)} px"
+                    },
+                )
+                loggedSettled = settled
+            }
+            return settled
         }
 
         override fun onTiming() = _state.update { if (it.cameraAttached) it.copy(link = health(g)) else it }
@@ -727,8 +882,10 @@ class MappingController(
     }
 
     /** The state with everything that belongs to a running activity taken out. */
-    private fun quiet(s: CaptureState) =
-        s.copy(progress = null, shownPattern = null, preview = null, levelSettled = false, headingChangeDeg = null)
+    private fun quiet(s: CaptureState) = s.copy(
+        progress = null, shownPattern = null, preview = null, levelSettled = false, objectSettled = false,
+        objectMoved = false, headingChangeDeg = null,
+    )
 
     // ---- stations ----
 
@@ -748,37 +905,63 @@ class MappingController(
         // read after the aiming loop has stopped: this is the level it settled on, and it is now frozen
         val s = _state.value
         val level = s.level.coerceAtLeast(1)
+        // fixed for the whole station, like the level: a change of the setting counts from the next one
+        val method = s.method
+        val turning = method == CaptureMethod.TURN_OBJECT
+        // a turned object is shot by a phone on a tripod, whatever steadiness is set for walking around
+        val motion = if (turning) MotionTolerance.TRIPOD else s.motion
+        val options = config.decodeOptions.copy(motion = motion)
+        // the heading of a phone that stood still tells nothing about the view
+        val headingReference = if (turning) null else cam.headingReference
         val id = nextStationId
         val first = s.stations.firstOrNull()?.capture?.meta
         val intrinsics = s.intrinsics
+        // Where the spots stand as the shutter is pressed, by the last pair of the present view: what objectMoved
+        // compares with once this station is added. A pair of fewer spots tells nothing.
+        shotSpots = s.preview?.blobs?.takeIf { previewView == views.current && it.size >= MIN_STILL_SPOTS }
         _state.update {
             it.copy(
                 phase = CapturePhase.Capturing, progress = StationProgress(0, 0), lastStation = null,
-                preview = null, headingChangeDeg = null,
+                preview = null, objectSettled = false, objectMoved = false, headingChangeDeg = null,
             )
         }
         launchActivity(Kind.STATION) { gen ->
-            val runner = StationRunner(link, clock, cam.frames, cam.gravity, decoders, g, worker, config, params, level) { p ->
+            val runner = StationRunner(
+                link, clock, cam.frames, cam.gravity, decoders, g, worker, config, options, params, level, method, log,
+            ) { p ->
                 _state.update { if (it.phase == CapturePhase.Capturing) it.copy(progress = p) else it }
             }
             val outcome = runner.run(id, first, intrinsics)
-            inbox.trySend(Msg.StationDone(gen, outcome, cam.frames.intrinsics, cam.headingReference))
+            inbox.trySend(Msg.StationDone(gen, outcome, cam.frames.intrinsics, headingReference, motion, method))
         }
     }
 
-    private fun stationDone(outcome: StationOutcome, intrinsics: CameraIntrinsics, headingReference: Int) {
+    private fun stationDone(
+        outcome: StationOutcome,
+        intrinsics: CameraIntrinsics,
+        headingReference: Int?,
+        motion: MotionTolerance,
+        method: CaptureMethod,
+    ) {
         val capture = outcome.capture
         val s = _state.value
         if (capture != null) {
             nextStationId = capture.id + 1
+            // What objectMoved compares the spots with from now on. A station that is not added leaves the reference
+            // alone: the object may stand turned from the last one added all the same.
+            turnReference = shotSpots
             setStations(
                 s.captures + capture, s.stations.map { it.headingReference } + headingReference,
+                s.stations.map { it.motion } + motion,
                 s.intrinsics ?: intrinsics, s.params?.ledCount ?: s.sessionLedCount,
             )
-            finishStation(StationResult.Added(_state.value.stations.last().summary))
+            finishStation(StationResult.Added(_state.value.stations.last().summary, motion, method))
         } else {
-            finishStation(outcome.rejected ?: StationResult.Rejected(StationRejection.INTERNAL_ERROR))
+            // the advice about a rejected station speaks of the steadiness and the method it was shot with
+            val rejected = outcome.rejected ?: StationResult.Rejected(StationRejection.INTERNAL_ERROR)
+            finishStation(rejected.copy(motion = motion, method = method))
         }
+        shotSpots = null
         _state.update { it.copy(link = health(gate)) }
         enterMode()
     }
@@ -786,13 +969,16 @@ class MappingController(
     /**
      * Tells how a station attempt ended. A running one is over by now, and the state leaves Capturing in the same
      * emission: a result never shows next to a progress bar. The phase is the one the session goes on in while
-     * the mode is on; the caller starts what runs in it, or moves on to another phase. The level counts as not
-     * settled until a preview taken after the station says so: the phone may be on its way to the next point.
+     * the mode is on; the caller starts what runs in it, or moves on to another phase. The level and the object
+     * count as not settled until previews taken after the station say so: the phone may be on its way to the next
+     * point, or the object being turned.
      */
     private fun finishStation(result: StationResult) = _state.update { s ->
         val after = if (s.phase == CapturePhase.Capturing) {
             val phase = if (camera != null) CapturePhase.Aiming else CapturePhase.Standby
-            leveled(s.copy(phase = phase, progress = null, levelSettled = false))
+            leveled(
+                s.copy(phase = phase, progress = null, levelSettled = false, objectSettled = false, objectMoved = false)
+            )
         } else {
             s
         }
@@ -801,6 +987,16 @@ class MappingController(
 
     private fun told(s: CaptureState, result: StationResult, notice: CaptureNotice) =
         s.copy(lastStation = result, notice = notice, noticeSeq = s.noticeSeq + 1)
+
+    /**
+     * The list of stations was restored, cleared or shortened: [CaptureState.objectMoved] has no station to compare
+     * the spots with until one is added. The reference goes first, so that a preview published meanwhile does not
+     * bring the comparison back.
+     */
+    private fun forgetTurnReference() {
+        turnReference = null
+        _state.update { if (it.objectMoved) it.copy(objectMoved = false) else it }
+    }
 
     /** Stops a running station and says why; the caller decides what runs next. */
     private suspend fun dropStation(reason: StationRejection) {
@@ -813,9 +1009,15 @@ class MappingController(
         val station = activityKind == Kind.STATION
         dropStation(StationRejection.CANCELLED)
         nextStationId = (captures.maxOfOrNull { it.id } ?: -1) + 1
+        forgetTurnReference()
         _state.update { it.copy(lastStation = null) }
-        // restored headings were measured from a zero nobody knows any more
-        setStations(captures, List(captures.size) { null }, intrinsics, ledCount)
+        // Restored headings were measured from a zero nobody knows any more. How still a walked station was held is
+        // not saved; a turned object is always shot from a tripod, and the method is saved (StationMeta.method).
+        setStations(
+            captures, List(captures.size) { null },
+            captures.map { if (it.meta.method == CaptureMethod.TURN_OBJECT) MotionTolerance.TRIPOD else null },
+            intrinsics, ledCount,
+        )
         val actual = _state.value.params?.ledCount
         if (captures.isNotEmpty() && mapping && actual != null && actual != ledCount) {
             notify(CaptureNotice.LedCountChanged(ledCount, actual))
@@ -823,15 +1025,21 @@ class MappingController(
         if (station) enterMode()
     }
 
-    /** [headingReferences]: one per capture, see [StationRecord.headingReference]. */
+    /**
+     * [headingReferences], [motions]: one per capture, see [StationRecord.headingReference] and
+     * [StationRecord.motion].
+     */
     private fun setStations(
         captures: List<StationCapture>,
         headingReferences: List<Int?>,
+        motions: List<MotionTolerance?>,
         intrinsics: CameraIntrinsics?,
         ledCount: Int,
     ) {
-        val summaries = summarizeStations(captures, config.maxGravitySpreadDeg, headingReferences)
-        val records = captures.mapIndexed { i, c -> StationRecord(c, summaries[i], headingReferences[i]) }
+        val summaries = summarizeStations(
+            captures, config.maxGravitySpreadDeg, headingReferences, motions.map(config::gravitySpreadLimitDeg),
+        )
+        val records = captures.mapIndexed { i, c -> StationRecord(c, summaries[i], headingReferences[i], motions[i]) }
         val computable = captures.isNotEmpty() && intrinsics != null && ledCount > 0
         reconWanted++
         _state.update {

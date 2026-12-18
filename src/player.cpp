@@ -7,6 +7,7 @@
 #include "cycling.h"
 #include "timeutil.h"
 #include "time_of_day.h"
+#include "ledmap.h"
 
 Player player;
 
@@ -29,7 +30,46 @@ void Player::begin()
     dayBrightness = settings.brightness;
     setOutputBrightness(dayBrightness);
     deadline = millis() + START_ANIMATION_MS;
+    geoVersion = ledmapVersion(); // anim.begin() has read the map
     apply();
+}
+
+bool Player::available(int animId) const
+{
+    const EffectInfo* info = findEffect(animId);
+    return info != nullptr && (!info->needsMap || anim.mapped());
+}
+
+// The night effect and the effects of the cycling mask are taken as they are, here and wherever else the
+// player picks an effect by itself: none of them may need the map, see EffectInfo::needsMap.
+int Player::fallbackAnim() const
+{
+    if (nightActive) return settings.nightAnim;
+    int next = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, -1, arduinoRandom);
+    return next >= 0 ? next : ANIMATION_START_INDEX;
+}
+
+void Player::syncGeometry()
+{
+    unsigned version = ledmapVersion();
+    if (version == geoVersion) return;
+    geoVersion = version;
+    anim.reloadGeometry();
+
+    // The positions have changed under the running effects. Only an effect that draws by them is touched:
+    // it has to start over on the new map, or cannot go on without one. Never the mapping mode, whose stub
+    // needs no map: selecting it anew would turn the strip dark in the middle of a pattern.
+    const EffectInfo* info = findEffect(animInd);
+    if (info != nullptr && info->needsMap) {
+        if (!anim.mapped()) {
+            animInd = fallbackAnim();
+            deadline = millis() + settings.cycleMs();
+        }
+        anim.select(animInd, paletteInd);
+        // no crossfade: what is replaced was set up on the old positions and would fade out on the new ones
+        anim.cutTransition();
+    }
+    notify();
 }
 
 void Player::setOutputBrightness(int brightness)
@@ -63,6 +103,7 @@ PlayerState Player::state() const
     s.ledsOk = anim.ready();
     s.solid = anim.solidParams();
     s.mapping = mapping();
+    s.mapUsable = anim.mapped();
     return s;
 }
 
@@ -88,16 +129,24 @@ bool Player::isOn() const
     return animInd != ANIMATION_OFF_INDEX;
 }
 
-void Player::select(int animId, int palInd)
+bool Player::select(int animId, int palInd)
 {
-    if (findEffect(animId) == nullptr) return;
-    if (palInd < 0 || palInd >= PALETTE_COUNT) return;
+    if (findEffect(animId) == nullptr) return false;
+    if (palInd < 0 || palInd >= PALETTE_COUNT) return false;
     // the mapping mode is entered by mapBegin() only, which remembers what to return to
-    if (animId == ANIMATION_MAP_INDEX) return;
+    if (animId == ANIMATION_MAP_INDEX) return false;
+    // A map stored a moment ago counts already: the app may select the map test right after the upload.
+    // An effect that cannot play changes nothing, the mapping mode included.
+    syncGeometry();
+    if (!available(animId)) {
+        Serial.printf(PSTR("Effect %d needs the LED map\n"), animId);
+        return false;
+    }
     // Web page, MQTT, button and OTA need no code of their own to end the mapping mode: they all come here
     // and the map effect is replaced like any other. Set before apply() notifies, the handler reads it.
     if (mapping()) lastMapEnd = "player";
     start(animId, palInd);
+    return true;
 }
 
 void Player::start(int animId, int palInd)
@@ -167,6 +216,9 @@ void Player::mapEnd(const char* reason)
             if (other >= 0) next = other;
         }
     }
+    // the map may have been removed during the mode, and what was playing before it may have needed it
+    syncGeometry();
+    if (!available(next)) next = fallbackAnim();
 
     lastMapEnd = reason; // before start() notifies, the handler reads it
     Serial.printf(PSTR("Mapping ended: %s\n"), reason);
@@ -213,6 +265,12 @@ Player::ApplyResult Player::applySettings(const Settings& before)
     if (stripChanged || !anim.ready()) {
         bool wasReady = anim.ready();
         if (anim.reconfigure(settings.leds, settings.neofeature)) {
+            // the new buffers have read the stored map anew; it does not fit a strip of another length
+            geoVersion = ledmapVersion();
+            if (!available(animInd)) {
+                animInd = fallbackAnim();
+                deadline = millis() + settings.cycleMs();
+            }
             anim.select(animInd, paletteInd);
         } else {
             // a restart gives a fresh, unfragmented heap, which may fit what this one does not;
@@ -340,6 +398,10 @@ void Player::tick()
         lastNightCheckMs = millis();
         nightModeUpdate();
     }
+
+    // the LED map has been stored or removed over HTTP since the engine read it; also in the mapping mode
+    // and while the strip is off, so that the state the clients see is true
+    syncGeometry();
 
     // The mapping mode ends by its watchdog only, never by cycling. Checked before everything below that
     // returns early or picks an effect: the strip that was off before the mode must return to off.

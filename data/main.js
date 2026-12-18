@@ -35,6 +35,7 @@ let restartSeen = false;      // ...and the connection has dropped since
 
 let wsconn = null;
 let catalog = null;
+let lastState = null;         // the latest state message of the firmware
 let bAng = 0, gAng = 0;       // device orientation mapped to 0..255 (position, color)
 let preAcc = 0;
 let lastPointMs = 0;
@@ -143,10 +144,25 @@ function applyState(s) {
 	const palctl = byId('p' + s.pal);
 	if (palctl) palctl.checked = true;
 
+	lastState = s;
+
+	// An effect that draws by the positions of the LEDs cannot be selected without the map of the mapper app.
+	// Its button is grey like that of an effect excluded from cycling, so the hint names it.
+	const noMapTitles = [];
 	for (const e of catalog.effects) {
 		const ctl = byId('a' + e.id);
-		if (ctl && e.cyclable) ctl.disabled = ((s.disabledAnims >> e.id) & 1) === 1;
+		if (!ctl) continue;
+		const noMap = e.needsMap === true && !s.mapUsable;
+		if (noMap) noMapTitles.push('«' + e.title + '»');
+		if (e.cyclable || e.needsMap) {
+			ctl.disabled = noMap || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
+		}
 	}
+	const hint = byId('nomapmsg');
+	hint.textContent = noMapTitles.length === 0 ? '' :
+		(noMapTitles.length === 1 ? 'Эффекту ' : 'Эффектам ') + noMapTitles.join(', ') +
+		' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.';
+	hint.style.display = noMapTitles.length > 0 ? '' : 'none';
 	for (const p of catalog.palettes) {
 		const ctl = byId('p' + p.id);
 		if (ctl) ctl.disabled = ((s.disabledPals >> p.id) & 1) === 1;
@@ -186,11 +202,13 @@ function onStartLP(e) {
 	const label = e.currentTarget;
 	const kind = label.dataset.kind;
 	const index = Number(label.dataset.index);
-	const input = byId((kind === 'anim' ? 'a' : 'p') + index);
 	onStopLP();
 	presstimer = setTimeout(function() {
 		presstimer = null;
-		send({cmd: 'enable', kind: kind, index: index, enabled: input.disabled});
+		if (lastState === null) return;
+		// by the mask rather than by the look of the button: an effect without the LED map is grey as well
+		const mask = kind === 'anim' ? lastState.disabledAnims : lastState.disabledPals;
+		send({cmd: 'enable', kind: kind, index: index, enabled: ((mask >> index) & 1) === 1});
 	}, LONG_PRESS_MS);
 }
 

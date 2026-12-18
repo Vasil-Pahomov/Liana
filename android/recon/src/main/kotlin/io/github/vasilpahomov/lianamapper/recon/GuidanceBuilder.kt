@@ -10,6 +10,7 @@ import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 
 /** Where the map stands and where to shoot from next. */
 internal object GuidanceBuilder {
@@ -31,6 +32,22 @@ internal object GuidanceBuilder {
     private const val MIN_HALF_WIDTH_DEG = 30.0
     private const val MAX_HALF_WIDTH_DEG = 90.0
     private const val DEFAULT_HALF_WIDTH_DEG = 75.0
+
+    /**
+     * A turned object is not sent farther than this from where it stood for the first registered turned station,
+     * either way, degrees (the net turn, corrected for the phone carried to the stations walked to in between). The
+     * cable from the controller then twists by less than half a turn, and no station is advised where +180 and -180
+     * meet: there the model cannot tell which way round the object went.
+     */
+    const val MAX_NET_TURN_DEG = 160.0
+
+    /**
+     * A turned station whose net turn is beyond this, either way, degrees, is taken to have gone on past 180, to the
+     * side of the turned station before it (when that side is nearer). The advice stops at [MAX_NET_TURN_DEG]; a turn
+     * the long way back past the start may overshoot it by the user's few degrees and the model's few, and that must
+     * not flip the side: only a station past 170 is taken as gone on past 180, one within it stays on its own side.
+     */
+    private const val SEAM_DEG = 170.0
 
     /** A small garland gives few shared LEDs per step, so the steps must be shorter. */
     fun maxStepDeg(ledCount: Int): Double = if (ledCount <= 100) 30.0 else 40.0
@@ -78,6 +95,8 @@ internal object GuidanceBuilder {
         medianParallaxDeg: Double,
         /** LEDs decoded at one station or more */
         seen: Int,
+        /** the station was shot by turning the object (CaptureMethod.TURN_OBJECT), by input index */
+        turned: BooleanArray = BooleanArray(stationIds.size),
     ): Guidance {
         val m = stationIds.size
         val maxStep = maxStepDeg(ledCount)
@@ -123,6 +142,37 @@ internal object GuidanceBuilder {
             LinAlg.percentile(sorted, sorted.size, 90.0).coerceIn(MIN_HALF_WIDTH_DEG, MAX_HALF_WIDTH_DEG)
         }
 
+        // A turned object takes the cable from the controller with it: where it stands is its net turn from where
+        // it stood for the first registered turned station, and the short way round can be the way that twists the
+        // cable. A registered station walked to after that moved the phone, not the object: the azimuth of no net
+        // turn moves with the phone, and the next turned station is taken as shot from a tripod where the walked
+        // station before it stood. net() is in (-180, 180]: an azimuth says nothing of how often the object went
+        // round. A turned station beyond SEAM_DEG (gone on past 180 on the user's own, or put by the model a
+        // little past it) is taken to be on the side of the turned station before it; objectDeg, where the object
+        // stands now, may then be beyond 180.
+        val turnedObject = latest >= 0 && turned[latest]
+        val start = if (turnedObject) (0 until m).first { registered[it] && turned[it] } else -1
+        // the azimuth of a station shot from where the phone stands now, the object as it stood at the start
+        var reference = if (turnedObject) azimuthDeg[start] else 0.0
+        fun net(azimuth: Double): Double = Frames.wrapDeg(azimuth - reference)
+        var objectDeg = Double.NaN
+        if (turnedObject) {
+            var previous = start
+            for (a in start..latest) {
+                if (!registered[a]) continue
+                if (turned[a]) {
+                    val deg = net(azimuthDeg[a])
+                    val other = deg - 360.0 * sign(deg)
+                    val nearer = abs(other - objectDeg) < abs(deg - objectDeg)
+                    objectDeg = if (abs(deg) > SEAM_DEG && nearer) other else deg
+                } else {
+                    // the phone carried round the garland, the object and the cable as they were
+                    reference += Frames.wrapDeg(azimuthDeg[a] - azimuthDeg[previous])
+                }
+                previous = a
+            }
+        }
+
         // candidates every 10 degrees: the gain is the number of unverified LEDs the candidate would add a view to
         var inModel = 0
         for (j in 0 until ledCount) if (!ledAzimuth[j].isNaN() && leds[j].usedViews > 0) inModel++
@@ -134,6 +184,7 @@ internal object GuidanceBuilder {
         var bestGain = 0
         for (c in 0 until candidates) {
             val theta = candidateDeg(c)
+            if (turnedObject && abs(net(theta)) > MAX_NET_TURN_DEG) continue
             var nearest = Double.POSITIVE_INFINITY
             for (a in 0 until m) if (registered[a]) nearest = min(nearest, abs(Frames.wrapDeg(theta - azimuthDeg[a])))
             // a station must overlap its neighbours, or it cannot be attached
@@ -162,14 +213,19 @@ internal object GuidanceBuilder {
         }
         // Among the candidates that gain about as much as the best one: a full step from the nearest station
         // first, then the shortest walk from the latest station. Chasing the last LED of gain would send the
-        // user to the far side for nothing.
+        // user to the far side for nothing. A turned object is walked by its net turn: past the start it is a
+        // long way back, never the short way on round the circle.
         var recommended = Double.NaN
         var bestSpacing = -1.0
         var bestWalk = Double.POSITIVE_INFINITY
         for (c in 0 until candidates) {
             if (gains[c] == 0 || gains[c] < NEAR_BEST_GAIN * bestGain) continue
             val theta = candidateDeg(c)
-            val walk = if (latest >= 0) abs(Frames.wrapDeg(theta - azimuthDeg[latest])) else 0.0
+            val walk = when {
+                latest < 0 -> 0.0
+                turnedObject -> abs(net(theta) - objectDeg)
+                else -> abs(Frames.wrapDeg(theta - azimuthDeg[latest]))
+            }
             if (spacing[c] > bestSpacing || (spacing[c] == bestSpacing && walk < bestWalk)) {
                 bestSpacing = spacing[c]
                 bestWalk = walk
@@ -182,7 +238,12 @@ internal object GuidanceBuilder {
         val leftOut = advice.isNotEmpty()
         if (warnings.isNotEmpty()) advice += Advice(AdviceKind.MODEL_UNRELIABLE)
         if (medianParallaxDeg < MIN_PARALLAX_DEG) advice += Advice(AdviceKind.MORE_PARALLAX, degrees = advised)
-        val turn = if (recommended.isNaN() || latest < 0) Double.NaN else Frames.wrapDeg(recommended - azimuthDeg[latest])
+        val turn = when {
+            recommended.isNaN() || latest < 0 -> Double.NaN
+            // not wrapped: the way back past the start may be more than half a turn
+            turnedObject -> net(recommended) - objectDeg
+            else -> Frames.wrapDeg(recommended - azimuthDeg[latest])
+        }
         if (complete) {
             advice += Advice(AdviceKind.COMPLETE)
             if (!turn.isNaN()) advice += Advice(AdviceKind.IMPROVE_ACCURACY, degrees = turn, stationId = stationIds[latest])

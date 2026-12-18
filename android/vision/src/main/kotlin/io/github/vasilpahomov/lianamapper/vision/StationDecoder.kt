@@ -138,6 +138,25 @@ internal class StreamingStationDecoder(
     private var current = FloatArray(0)
     private var previousSpots = 0
 
+    /** samples of the frame accepted before [previous]: what the pattern of a pair is checked against when it is taken again */
+    private var earlier = FloatArray(0)
+    private var earlierSpots = 0
+
+    /** the pattern of the pair under way was taken again already: from now on only its complement is */
+    private var patternRetaken = false
+
+    /** the pattern under way is being taken again: its frames are checked against [lastShown] */
+    private var retaking = false
+
+    /** samples of the complement that failed before the decoder went back to its pattern: what the LEDs showed last */
+    private var lastShown = FloatArray(0)
+
+    /** how often the complement under way did not fit its pattern for a moved camera (late frames do not count) */
+    private var pairFailures = 0
+
+    /** the tests of a frame; set again with the reference, by the size of its spots */
+    private var limits = MotionLimits.of(options.motion, 0.0, options.maxRetries)
+
     /** the last pattern was accepted although it looked like the frame before it (the stale test is soft) */
     private var suspectPattern = false
 
@@ -172,7 +191,7 @@ internal class StreamingStationDecoder(
         val problem = aborted
         // what the reference frame shows about the conditions is worth knowing after an abort as well: an
         // overexposed garland that could not be registered needs a lower level, not only a steadier hand
-        val result = if (problem != null) StationDecodeResult(emptyList(), diagnostics(listOf(problem) + conditions())) else decode()
+        val result = if (problem != null) StationDecodeResult(emptyList(), diagnostics((listOf(problem) + conditions()).distinct())) else decode()
         decoded = result
         release()
         return result
@@ -263,16 +282,18 @@ internal class StreamingStationDecoder(
             // The LEDs have not lit up yet (a stale frame: the next one will do), or there is no garland in the
             // picture - or the dark frame was the stale one and shows the garland as lit as this one does
             scanner.clear()
-            val stale = retriesInRow >= options.maxRetries && darkFrameWasLit(scanner, frame.data)
+            val stale = retriesInRow >= limits.retries && darkFrameWasLit(scanner, frame.data)
             return reject(if (stale) StationProblem.FRAME_TIMING else StationProblem.NO_LEDS_FOUND, found.count, 0.0)
         }
         buildMask(scanner, found)
+        val core = medianCoreRadius(scanner, found)
         scanner.clear()
         if (maskCount == 0) return reject(StationProblem.NO_LEDS_FOUND, found.count, 0.0)
         spots = found
         threshold = found.threshold
         enter = SpotScanner.enterTable(threshold)
-        registrar = Registrar(width, height, found.x, found.y, found.count)
+        limits = MotionLimits.of(options.motion, core, options.maxRetries)
+        registrar = Registrar(width, height, found.x, found.y, found.count, limits.matchGatePx)
         previousSpots = found.count
         accepted()
         return FrameFeedback(FrameVerdict.ACCEPTED, found.count, 0.0)
@@ -693,6 +714,62 @@ internal class StreamingStationDecoder(
         }
         // the reference frame as the "previous frame" of the first pattern: everything lit
         previous = maskD.copyOf()
+        earlier = maskD.copyOf()
+    }
+
+    /**
+     * The median radius of the cores of the [found] spots (how far from its maximum a spot stays at half of its
+     * height or more, see [coreRun]), from the scan of the reference that [scanner] still holds; 0 without spots.
+     * Clipped spots are left out while there are enough others: their plateau is the blooming of the sensor, not the
+     * size of the image of a LED.
+     */
+    private fun medianCoreRadius(scanner: SpotScanner, found: ReferenceSpots): Double {
+        val n = found.count
+        if (n == 0) return 0.0
+        var unclipped = 0
+        for (s in 0 until n) if (!found.clipped[s]) unclipped++
+        val all = unclipped < MIN_SIZED_SPOTS
+        val step = max(1, (if (all) n else unclipped) / MAX_SIZED_SPOTS)
+        val radii = DoubleArray(n)
+        var m = 0
+        var seen = 0
+        for (s in 0 until n) {
+            if (!all && found.clipped[s]) continue
+            if (seen++ % step != 0) continue
+            val r = coreRun(scanner, found.index[s])
+            if (r > 0.0) radii[m++] = r
+        }
+        if (m == 0) return 0.0
+        radii.sort(0, m)
+        return radii[m / 2]
+    }
+
+    /**
+     * How far the spot whose maximum is at [index] stays at half of its height or more, pixels: the mean of the
+     * runs along the four axes from the maximum, plus half a pixel (for a Gaussian spot about 1.18 sigma, as the
+     * radius sqrt(area / pi) of its core). A run ends where the spot falls below half, so a neighbour with a dip
+     * between the two adds nothing, as it would to an area counted over a window. 0 for a spot without height.
+     */
+    private fun coreRun(scanner: SpotScanner, index: Int): Double {
+        val half = 0.5f * scanner.rawPeak(index)
+        if (!(half > 0f)) return 0.0
+        val x = index % width
+        val y = index / width
+        var sum = 0
+        for (d in 0 until 4) {
+            val dx = if (d == 0) 1 else if (d == 1) -1 else 0
+            val dy = if (d == 2) 1 else if (d == 3) -1 else 0
+            var cx = x + dx
+            var cy = y + dy
+            var run = 0
+            while (run < CORE_REACH && cx in 0 until width && cy in 0 until height && scanner.rawAt(cy * width + cx) >= half) {
+                run++
+                cx += dx
+                cy += dy
+            }
+            sum += run
+        }
+        return sum / 4.0 + 0.5
     }
 
     private fun submitCoded(frame: LumaFrame, pattern: LedPattern): FrameFeedback {
@@ -704,10 +781,21 @@ internal class StreamingStationDecoder(
         // the garland can only be near where it was: the box of the lit area, widened by the motion so far
         // and by what the search may add
         val margin = registrar.radius + ceil(registrar.shiftOf(transform)).toInt() + ROI_SLACK
-        scanner.scan(
-            data, none, enter, threshold,
-            max(0, boxX0 - margin), max(0, boxY0 - margin), min(width, boxX1 + 1 + margin), min(height, boxY1 + 1 + margin),
-        )
+        val x0 = max(0, boxX0 - margin)
+        val y0 = max(0, boxY0 - margin)
+        val x1 = min(width, boxX1 + 1 + margin)
+        val y1 = min(height, boxY1 + 1 + margin)
+        scanner.scan(data, none, enter, threshold, x0, y0, x1, y1)
+        val window = (x1 - x0).toLong() * (y1 - y0)
+        val lit = scanner.candidateCount.toLong()
+        if (scanner.overflow || (lit > BRIGHT_MASK_FACTOR * maskCount && lit > BRIGHT_WINDOW_SHARE * window)) {
+            // Most of the window is above the threshold of the reference, far more than the garland lit there: the
+            // picture has brightened (the exposure, the room). Its spots are anything but the garland, and a
+            // registration that fails on them says nothing about the camera.
+            val spotsSoFar = scanner.peakCount
+            scanner.clear()
+            return reject(StationProblem.BRIGHT_BACKGROUND, spotsSoFar, registrar.shiftOf(transform))
+        }
         val found = withoutRoomLights(data, scanner)
 
         var candidate = transform
@@ -717,13 +805,22 @@ internal class StreamingStationDecoder(
         var measuredDrift = 0.0
         // spots enough to tell where the garland is, and it is nowhere near where it was
         var lost = false
+        // for the feedback: how well the registration went, NaN when it did not run
+        var fit = Double.NaN
+        var matched = Double.NaN
+        // spots of the frame on spots of the reference, when it was registered
+        var inliers = -1
         if (!options.assumeStatic || closing) {
             // a frame without a single spot is possible (a partial view in which the pattern lights nothing):
             // it is sampled where the previous frame was
             if (found > 0) {
                 val r = registrar.register(spotX, spotY, found, transform)
-                val enough = if (found < FEW_SPOTS) 0.5 else MIN_INLIER_SHARE
-                val ok = r != null && r.inliers >= enough * found && r.residualPx <= MAX_RESIDUAL_PX
+                if (r != null) {
+                    fit = r.residualPx
+                    matched = r.inliers.toDouble() / found
+                }
+                val ok = r != null && r.residualPx <= limits.maxResidualPx && registered(r.inliers, found, r.transform, registrar)
+                if (ok) inliers = r!!.inliers
                 if (options.assumeStatic) {
                     // Only measured: a tripod that was knocked shows here. The closing frame is not decoded, so it
                     // is read where the garland is now: a camera that crept is to show as drift, not as a frame
@@ -738,7 +835,7 @@ internal class StreamingStationDecoder(
                     } else if (found >= FEW_SPOTS) {
                         scanner.clear()
                         val shift = registrar.shiftOf(r?.transform ?: transform)
-                        return reject(StationProblem.CAMERA_MOVED, found, shift)
+                        return reject(StationProblem.CAMERA_MOVED, found, shift, fit, matched)
                     }
                     // else: a handful of spots that cannot be placed. Not worth the station: the frame is read
                     // where the previous one was, which costs at most the few LEDs it shows (their bit comes
@@ -753,55 +850,87 @@ internal class StreamingStationDecoder(
         sample(data, reading)
 
         when (pattern.role) {
-            FrameRole.BIT_ON -> {
+            FrameRole.BIT_ON -> if (retaking) {
+                // Taken again after its complement: what the LEDs showed last is that complement, and a stale frame
+                // shows it. Taken for the pattern it would turn the bit of the pair over for every LED, and nothing
+                // after could tell (a complement as late shows the pattern, and the two fit each other perfectly).
+                // Every visible LED changes between a pattern and its complement, so here the test can be hard.
+                if (showsLastShown()) {
+                    return reject(StationProblem.FRAME_TIMING, found, shift, fit, matched)
+                }
+                suspectPattern = false
+            } else {
                 // a stale frame shows the previous pattern again. This cannot be a hard test: in a partial view
                 // the visible LEDs may all keep their state. So it costs a frame or two at most, and a frame
                 // that was stale after all is caught by its complement.
                 val expected = plan.changeShare(patterns[position - 1], pattern)
-                val looksStale = expected >= MIN_EXPECTED_CHANGE && changedShare() < STALE_SHARE * expected
-                if (looksStale && staleRetries < MAX_STALE_RETRIES && retriesInRow < options.maxRetries) {
+                val looksStale = expected >= MIN_EXPECTED_CHANGE && changedShare(previous) < STALE_SHARE * expected
+                if (looksStale && staleRetries < MAX_STALE_RETRIES && retriesInRow < limits.retries) {
                     staleRetries++
                     retriesInRow++
                     retriedFrames++
-                    return FrameFeedback(FrameVerdict.RETRY, found, shift)
+                    return FrameFeedback(FrameVerdict.RETRY, found, shift, StationProblem.FRAME_TIMING, fit, matched)
                 }
                 suspectPattern = looksStale
             }
 
             FrameRole.BIT_OFF -> {
                 pairShares()
-                val faulty = neitherShare > MAX_NEITHER_SHARE ||
-                    (neitherShare >= MIN_FAULT_NEITHER_SHARE && bothShare + neitherShare > MAX_FAULT_SHARE) ||
+                val faulty = neitherShare > limits.maxNeitherShare ||
+                    (neitherShare >= limits.minFaultNeitherShare && bothShare + neitherShare > limits.maxFaultShare) ||
                     (suspectPattern && bothShare > MAX_BOTH_SHARE)
+                var answer: FrameFeedback? = null
                 if (faulty) {
                     // lit in both frames: one of the two shows the wrong pattern. Dark in both: the frames do
                     // not lie on each other - unless there was hardly anything to see in either.
                     val dark = found + previousSpots < DARK_PAIR_SHARE * spots!!.count
                     val problem = if (bothShare > BOTH_MEANS_TIMING || dark) StationProblem.FRAME_TIMING else StationProblem.CAMERA_MOVED
-                    val answer = reject(problem, found, shift)
+                    // a complement that is late shows the pattern: taking it again is the remedy, not the pattern
+                    if (problem == StationProblem.CAMERA_MOVED) pairFailures++
+                    // A complement that does not fit its pattern a second time, the frames not lying on each
+                    // other, may well be fine: the fault can as well be in the pattern, a frame the hand had moved.
+                    // Were only the complement taken again, it would fail until the station ends. A complement
+                    // that shows its pattern again is late, not the pattern: it is just taken again. So is any
+                    // with a camera declared still: one that moved stays moved, as nothing follows it.
+                    if (problem == StationProblem.CAMERA_MOVED && pairFailures >= 2 && !patternRetaken && !options.assumeStatic &&
+                        retriesInRow < limits.retries
+                    ) {
+                        return retakePattern(problem, found, shift, fit, matched)
+                    }
+                    answer = reject(problem, found, shift, fit, matched)
                     if (answer.verdict == FrameVerdict.RETRY) return answer
                 }
                 // the shares of a pair that ended the station belong to its diagnosis; those of a frame that
                 // was simply taken again do not
                 worstBoth = max(worstBoth, bothShare)
                 worstNeither = max(worstNeither, neitherShare)
-                if (faulty) return FrameFeedback(FrameVerdict.ABORTED, found, shift)
+                if (answer != null) return answer
                 commitPair(pattern.bit)
+                patternRetaken = false
             }
 
             else -> {
                 // the closing ALL: a stale frame shows the last complement, about half of the garland. A still
-                // camera whose closing frame cannot be put on the reference at all was knocked, not late.
-                if (litShare() < MIN_CLOSING_LIT_SHARE) {
-                    return reject(if (lost) StationProblem.CAMERA_MOVED else StationProblem.FRAME_TIMING, found, shift)
+                // camera whose closing frame cannot be put on the reference at all was knocked, not late. A frame
+                // that shows nearly every spot of the reference where the registration expects it is not stale
+                // either, whatever its samples say: a hand that moved the picture unevenly (the parallax of a
+                // tree) leaves the edges of the spots off the mask, and there it reads as dark.
+                // A stale frame lies on the reference as well as any; one that only just passed the registration
+                // was bent by the hand, and that is what it is rejected for.
+                val showsAll = inliers >= CLOSING_MATCHED_SHARE * spots!!.count
+                if (litShare() < MIN_CLOSING_LIT_SHARE && !showsAll) {
+                    val bent = lost || fit > max(CLOSING_BENT_RESIDUAL_SHARE * limits.maxResidualPx, CLOSING_BENT_MIN_PX)
+                    return reject(if (bent) StationProblem.CAMERA_MOVED else StationProblem.FRAME_TIMING, found, shift, fit, matched)
                 }
                 drift = measuredDrift
             }
         }
 
-        val swap = previous
+        val spare = earlier
+        earlier = previous
+        earlierSpots = previousSpots
         previous = current
-        current = swap
+        current = spare
         previousSpots = found
         if (!options.assumeStatic) {
             transform = candidate
@@ -809,23 +938,87 @@ internal class StreamingStationDecoder(
             worstResidual = max(worstResidual, residual)
         }
         accepted()
-        return FrameFeedback(FrameVerdict.ACCEPTED, found, shift)
+        return FrameFeedback(FrameVerdict.ACCEPTED, found, shift, null, fit, matched)
     }
 
     private fun accepted() {
         position++
         retriesInRow = 0
         staleRetries = 0
+        pairFailures = 0
+        retaking = false
     }
 
-    private fun reject(problem: StationProblem, spots: Int, shift: Double): FrameFeedback {
-        if (retriesInRow >= options.maxRetries) {
+    private fun reject(
+        problem: StationProblem,
+        spots: Int,
+        shift: Double,
+        fit: Double = Double.NaN,
+        matched: Double = Double.NaN,
+    ): FrameFeedback {
+        if (retriesInRow >= limits.retries) {
             aborted = problem
-            return FrameFeedback(FrameVerdict.ABORTED, spots, shift)
+            return FrameFeedback(FrameVerdict.ABORTED, spots, shift, problem, fit, matched)
         }
         retriesInRow++
         retriedFrames++
-        return FrameFeedback(FrameVerdict.RETRY, spots, shift)
+        return FrameFeedback(FrameVerdict.RETRY, spots, shift, problem, fit, matched)
+    }
+
+    /**
+     * Goes back to the pattern of the pair under way: its samples are dropped, and the frame before it is again
+     * the one before. The samples of the complement that failed are kept: the LEDs show it when the pattern is sent
+     * again, and a frame of the pattern must not look like it. Once per pair, and the pattern starts with all its
+     * retries again (the go-back is bounded by that once). The station runner then sends the pattern again: RETRY
+     * with another [currentPattern].
+     */
+    private fun retakePattern(problem: StationProblem, spots: Int, shift: Double, fit: Double, matched: Double): FrameFeedback {
+        patternRetaken = true
+        retaking = true
+        position--
+        if (lastShown.size != maskCount) lastShown = FloatArray(maskCount)
+        current.copyInto(lastShown, 0, 0, maskCount)
+        val dropped = previous
+        previous = earlier
+        earlier = dropped
+        previousSpots = earlierSpots
+        suspectPattern = false
+        staleRetries = 0
+        pairFailures = 0
+        retriesInRow = 0
+        retriedFrames++
+        return FrameFeedback(FrameVerdict.RETRY, spots, shift, problem, fit, matched)
+    }
+
+    /**
+     * Whether [inliers] of the [found] spots of a frame, registered by [t], are enough to trust the registration: a
+     * share of the spots of the frame. A frame may have many spots that are no LEDs, though: the glow of the garland
+     * on walls and furniture, reflections, a picture that brightened. A LED of the garland can only show where the
+     * reference has a spot, so the spots that [t] puts nowhere near one ([NEAR_SPOT_GATES] matching distances) are
+     * left out of the share, with at least [MIN_NEAR_INLIERS] matched - and only for a frame that goes on from where
+     * the last one was (within [NEAR_SPOT_GATES] matching distances, at least [MIN_CONTINUITY_PX]). A registration
+     * that went wrong jumps, and it puts the LEDs of the frame away from the reference spots: the share of the few
+     * left near them would prove nothing. With fewer than [FEW_SPOTS] spots in the frame, half of them: one stray
+     * spot must not reject the frame.
+     */
+    private fun registered(inliers: Int, found: Int, t: Affine, registrar: Registrar): Boolean {
+        if (found < FEW_SPOTS) return inliers >= 0.5 * found
+        if (inliers >= limits.minInlierShare * found) return true
+        if (inliers < MIN_NEAR_INLIERS) return false
+        val reach = NEAR_SPOT_GATES * registrar.finalGate
+        val cx = registrar.centerX
+        val cy = registrar.centerY
+        val jumpX = t.x(cx, cy) - transform.x(cx, cy)
+        val jumpY = t.y(cx, cy) - transform.y(cx, cy)
+        val continuity = max(reach, MIN_CONTINUITY_PX)
+        if (jumpX * jumpX + jumpY * jumpY > continuity * continuity) return false
+        var near = 0
+        for (i in 0 until found) {
+            val x = spotX[i].toDouble()
+            val y = spotY[i].toDouble()
+            if (registrar.distanceToSpot(t.inverseX(x, y), t.inverseY(x, y), reach) < reach) near++
+        }
+        return inliers >= limits.minInlierShare * near
     }
 
     // ------------------------------------------------------------------------------------- the mask pixels
@@ -872,12 +1065,45 @@ internal class StreamingStationDecoder(
         }
     }
 
-    /** Share of the mask whose state, lit or dark, differs between the last accepted frame and this one. */
-    private fun changedShare(): Double {
+    /**
+     * Whether this frame, of a pattern taken again, shows the complement that failed before the decoder went back
+     * ([lastShown]) rather than the pattern. That complement failed because its frame did not lie on the pattern,
+     * and a frame moved by the hand reads dark where it should read lit, not lit where it should read dark: what it
+     * read lit is where the complement lights LEDs. So: lit there again in more than [RETAKEN_MAX_OVERLAP] of those
+     * pixels is the complement once more (a stale frame); the pattern lights none of them. With hardly anything
+     * read lit ([RETAKEN_MIN_LIT_SHARE] of the mask, at least [RETAKEN_MIN_LIT_PX]), the frame is held against the
+     * pattern frame that was dropped ([earlier]) the same way: what it read lit, the pattern lights again. With
+     * neither, against [lastShown] as a whole ([RETAKEN_MIN_CHANGE]).
+     */
+    private fun showsLastShown(): Boolean {
+        val enough = max(RETAKEN_MIN_LIT_PX, (RETAKEN_MIN_LIT_SHARE * maskCount).toInt())
+        val shown = litAgain(lastShown)
+        if (shown.first >= enough) return shown.second > RETAKEN_MAX_OVERLAP * shown.first
+        val dropped = litAgain(earlier)
+        if (dropped.first >= enough) return dropped.second < RETAKEN_MAX_OVERLAP * dropped.first
+        return changedShare(lastShown) < RETAKEN_MIN_CHANGE
+    }
+
+    /** The mask pixels that the samples [before] read lit, and how many of them this frame reads lit as well. */
+    private fun litAgain(before: FloatArray): Pair<Int, Int> {
+        var lit = 0
+        var again = 0
+        for (k in 0 until maskCount) {
+            val d = maskD[k]
+            if (before[k] >= LIT * d) {
+                lit++
+                if (current[k] >= LIT * d) again++
+            }
+        }
+        return lit to again
+    }
+
+    /** Share of the mask whose state, lit or dark, differs between the samples [before] and this frame. */
+    private fun changedShare(before: FloatArray): Double {
         var changed = 0
         for (k in 0 until maskCount) {
             val d = maskD[k]
-            val p = previous[k]
+            val p = before[k]
             val c = current[k]
             if ((p >= LIT * d && c < DARK * d) || (p < DARK * d && c >= LIT * d)) changed++
         }
@@ -1138,6 +1364,8 @@ internal class StreamingStationDecoder(
         valid = BooleanArray(0)
         previous = FloatArray(0)
         current = FloatArray(0)
+        earlier = FloatArray(0)
+        lastShown = FloatArray(0)
         roomX = FloatArray(0)
         roomY = FloatArray(0)
         roomSpotDx = IntArray(0)
@@ -1213,24 +1441,59 @@ internal class StreamingStationDecoder(
         /** ... and is at least this many times the darker one. */
         const val MIN_CONTRAST = 3f
 
-        /** A frame is registered when this share of its spots falls on reference spots ... */
-        const val MIN_INLIER_SHARE = 0.6
-
-        /** ... within this median distance, pixels. */
-        const val MAX_RESIDUAL_PX = 1.0
-
-        /** With fewer spots than this in a frame half of them is enough: one stray spot must not reject it. */
+        /**
+         * With fewer spots than this in a frame half of them is enough to register it: one stray spot must not
+         * reject it. With more, the tests of [MotionLimits] apply, by the mode and the size of the spots.
+         */
         const val FEW_SPOTS = 6
+
+        /** A frame with spots that are no LEDs: the share is counted of those within so many matching distances of a reference spot, with at least so many matched. */
+        const val NEAR_SPOT_GATES = 3.0
+        const val MIN_NEAR_INLIERS = 3
+
+        /** A hand moves the picture by a few pixels from one frame to the next; a registration that jumps further went wrong. */
+        const val MIN_CONTINUITY_PX = 10.0
+
+        /** The size of the spots is measured on at most about so many of them, unclipped if at least [MIN_SIZED_SPOTS] are. */
+        const val MAX_SIZED_SPOTS = 128
+        const val MIN_SIZED_SPOTS = 5
+
+        /** The core of a spot is followed this far from its maximum, pixels. */
+        const val CORE_REACH = 8
+
+        /**
+         * A coded frame is taken for one whose picture brightened when more pixels of its search window are above
+         * the threshold of the reference than [BRIGHT_MASK_FACTOR] times the mask and [BRIGHT_WINDOW_SHARE] of the
+         * window (clean frames light at most the mask, give or take the glow and the room lights).
+         */
+        const val BRIGHT_MASK_FACTOR = 3
+        const val BRIGHT_WINDOW_SHARE = 0.5
+
+        /**
+         * A pattern taken again after its complement is the complement once more (a stale frame) when it is lit in
+         * more than this share of the pixels that the complement read lit: the pattern lights none of them, the
+         * complement shown again nearly all. See showsLastShown.
+         */
+        const val RETAKEN_MAX_OVERLAP = 0.5
+
+        /** Read lit in fewer pixels than this share of the mask (and [RETAKEN_MIN_LIT_PX]), samples tell too little. */
+        const val RETAKEN_MIN_LIT_SHARE = 0.02
+        const val RETAKEN_MIN_LIT_PX = 16
+
+        /**
+         * With nothing to go by in the pixels read lit, a pattern taken again must differ from the complement before
+         * it in at least this share of the mask: every visible LED changes between the two.
+         */
+        const val RETAKEN_MIN_CHANGE = 0.5
 
         /** Extra pixels around the search window of a frame. */
         const val ROI_SLACK = 16
 
         /**
-         * A complement is rejected when more than [MAX_NEITHER_SHARE] of the mask is dark in both frames of the
-         * pair, or when the shares lit in both and dark in both together exceed [MAX_FAULT_SHARE] with at
-         * least [MIN_FAULT_NEITHER_SHARE] dark in both. A stale complement gives both + neither = 1; a complement
-         * whose pattern was stale gives about 0.25 + 0.25. Clean pairs measured 0 / 0 on the simulated garland,
-         * a dense garland at ten times the saturation level 0.09 / 0.
+         * A complement is rejected when too much of the mask is dark in both frames of the pair, alone or with
+         * what is lit in both (the shares are in [MotionLimits]: a stale complement gives both + neither = 1, a
+         * complement whose pattern was stale about 0.25 + 0.25). Clean pairs measured 0 / 0 on the simulated
+         * garland, a dense garland at ten times the saturation level 0.09 / 0.
          *
          * Lit in both alone is no fault: it is what every pixel of a light that is not the garland shows (a
          * lamp, another chain of lights, a reflection of the room) once the hand has moved it against the dark
@@ -1238,9 +1501,6 @@ internal class StreamingStationDecoder(
          * and was taken all the same does more than [MAX_BOTH_SHARE] lit in both reject the pair.
          */
         const val MAX_BOTH_SHARE = 0.2
-        const val MAX_NEITHER_SHARE = 0.3
-        const val MAX_FAULT_SHARE = 0.35
-        const val MIN_FAULT_NEITHER_SHARE = 0.1
 
         /** A rejected pair with more than this share lit in both frames is a timing fault, not a moved camera. */
         const val BOTH_MEANS_TIMING = 0.12
@@ -1255,8 +1515,19 @@ internal class StreamingStationDecoder(
         const val STALE_SHARE = 0.15
         const val MAX_STALE_RETRIES = 2
 
-        /** The closing ALL must light at least this share of the mask (clean: above 0.9; stale: about 0.5). */
+        /**
+         * The closing ALL must light at least this share of the mask (clean: above 0.9; stale: about 0.5), or show
+         * [CLOSING_MATCHED_SHARE] of the reference spots where the registration expects them (stale: about half).
+         */
         const val MIN_CLOSING_LIT_SHARE = 0.7
+        const val CLOSING_MATCHED_SHARE = 0.75
+
+        /**
+         * A closing ALL rejected with a registration residual above this share of what is allowed, and above
+         * [CLOSING_BENT_MIN_PX], is put down to a moved camera; a stale one lies on the reference as well as any frame.
+         */
+        const val CLOSING_BENT_RESIDUAL_SHARE = 0.5
+        const val CLOSING_BENT_MIN_PX = 1.0
 
         const val MIN_GROUP_PIXELS = 3
 

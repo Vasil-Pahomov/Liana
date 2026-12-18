@@ -432,6 +432,34 @@ internal class ReferenceSpots(
             return sorted[count / 2].toDouble()
         }
 
+    /**
+     * The [n] spots with the highest peaks, all of them when there are no more. A garland of n LEDs cannot show
+     * more than n: the rest are its light elsewhere (on walls, in reflections, the ripples of a halo).
+     */
+    fun brightest(n: Int): ReferenceSpots {
+        if (count <= n) return this
+        if (n <= 0) return without(BooleanArray(count) { true })
+        val sorted = peak.copyOf(count)
+        sorted.sort()
+        val cut = sorted[count - n]
+        var above = 0
+        for (i in 0 until count) if (peak[i] > cut) above++
+        // of the spots exactly at the cut, as many as make n
+        var ties = n - above
+        val drop = BooleanArray(count)
+        for (i in 0 until count) {
+            drop[i] = when {
+                peak[i] > cut -> false
+                peak[i] == cut && ties > 0 -> {
+                    ties--
+                    false
+                }
+                else -> true
+            }
+        }
+        return without(drop)
+    }
+
     /** Spots within [margin] pixels of the border of a [width] x [height] image. */
     fun nearBorder(width: Int, height: Int, margin: Float): Int {
         var n = 0

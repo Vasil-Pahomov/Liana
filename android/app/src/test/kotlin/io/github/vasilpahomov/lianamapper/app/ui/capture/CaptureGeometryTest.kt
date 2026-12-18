@@ -6,9 +6,11 @@ import io.github.vasilpahomov.lianamapper.app.ui.capture.CaptureFixtures.reconst
 import io.github.vasilpahomov.lianamapper.app.ui.capture.CaptureFixtures.record
 import io.github.vasilpahomov.lianamapper.base.model.Advice
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.capture.CapturePhase
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -142,6 +144,17 @@ class CaptureGeometryTest {
     }
 
     @Test
+    fun `walk progress takes a turn beyond half a turn the shorter way, as the advice tells it`() {
+        // after a turned station the model counts the net turn of the object; the walk goes the other way round
+        val recon = reconstruction(
+            listOf(pose(0, -90.0), pose(1, -60.0)),
+            listOf(Advice(AdviceKind.MOVE_AROUND, -210.0, 1)),
+        )
+        val walking = ready(listOf(record(0), record(1, 30.0)), recon, headingChangeDeg = 12.0)
+        assertEquals(WalkProgress(12.0, 150.0), walkProgress(walking))
+    }
+
+    @Test
     fun `walk progress states`() {
         assertTrue(WalkProgress(33.0, 35.0).arrived)
         assertTrue(WalkProgress(-33.0, -35.0).arrived)
@@ -220,5 +233,37 @@ class CaptureGeometryTest {
         assertEquals(listOf(-80.0), two.estimatedStations)
         assertDeg(-75.0, two.phoneDeg)
         assertNull(two.hintArc)
+    }
+
+    @Test
+    fun `no phone and no walked turn while the object is turned`() {
+        // the phone stands on a tripod: a heading, should one come, measures nothing
+        val recon = reconstruction(
+            listOf(pose(0, -90.0), pose(1, -60.0)),
+            listOf(Advice(AdviceKind.MOVE_AROUND, 35.0, 1)),
+            recommendedDeg = -25.0,
+        )
+        val walking = ready(listOf(record(0), record(1, 30.0)), recon, headingChangeDeg = 20.0)
+        val turning = walking.copy(method = CaptureMethod.TURN_OBJECT)
+        assertEquals(20.0, walkedDeg(walking))
+        assertNull(walkedDeg(turning))
+        assertNull(estimateCurrentAzimuthDeg(turning))
+        assertNull(walkProgress(turning))
+        val plan = coveragePlan(turning)
+        assertNull(plan.phoneDeg)
+        assertNull(plan.walkedArc)
+        // the next point stays: it is where the camera would be, the object turned the other way; it is named as
+        // the next view, not as a place to walk to
+        assertEquals(listOf(CoverageMark.TARGET), plan.legend())
+        assertTrue(plan.turned)
+        assertFalse(coveragePlan(walking).turned)
+
+        val first = ready(listOf(record(0)), headingChangeDeg = 12.0).copy(method = CaptureMethod.TURN_OBJECT)
+        val one = coveragePlan(first)
+        assertNull(one.phoneDeg)
+        assertNull(one.walkedArc)
+        assertEquals(AzimuthArc(FRONT_AZIMUTH_DEG, 30.0), one.hintArc)
+        assertTrue(one.turned)
+        assertTrue(coveragePlan(ready().copy(method = CaptureMethod.TURN_OBJECT)).turned)
     }
 }

@@ -1,6 +1,8 @@
 package io.github.vasilpahomov.lianamapper.capture
 
 import io.github.vasilpahomov.lianamapper.base.math.CameraIntrinsics
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
+import io.github.vasilpahomov.lianamapper.base.model.DecodeOptions
 import io.github.vasilpahomov.lianamapper.base.model.FrameVerdict
 import io.github.vasilpahomov.lianamapper.base.model.StationCapture
 import io.github.vasilpahomov.lianamapper.base.model.StationDecoderFactory
@@ -13,6 +15,7 @@ import io.github.vasilpahomov.lianamapper.base.rig.MapperClock
 import io.github.vasilpahomov.lianamapper.base.rig.MapperLink
 import io.github.vasilpahomov.lianamapper.base.rig.MappingParams
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -21,7 +24,9 @@ internal class StationOutcome(val capture: StationCapture?, val rejected: Statio
 
 /**
  * Shoots one station: shows the patterns the decoder asks for and hands it one camera frame per pattern, the
- * first that [FrameGate] lets through after the acknowledgement (docs/mapping.md, section 5.3).
+ * first that [FrameGate] lets through after the acknowledgement (docs/mapping.md, section 5.3). The first frame
+ * waits [CaptureConfig.stationSettleMs] ([CaptureConfig.turnSettleMs] for [CaptureMethod.TURN_OBJECT]): the phone
+ * still rocks from the press of the shutter.
  *
  * Link failures and cancellation propagate to the caller; everything about the station itself comes back as a
  * [StationOutcome].
@@ -35,9 +40,14 @@ internal class StationRunner(
     private val gate: FrameGate,
     private val worker: CoroutineDispatcher,
     private val config: CaptureConfig,
+    /** the options of this station's decoder: [CaptureConfig.decodeOptions] with the mode the station started in */
+    private val options: DecodeOptions,
     private val params: MappingParams,
     /** fixed for the whole sequence: ALL, the patterns and their complements are compared with each other */
     private val level: Int,
+    /** how the viewpoint was reached ([CaptureState.method] when the station started), for StationMeta.method */
+    private val method: CaptureMethod = CaptureMethod.WALK_AROUND,
+    private val log: CaptureLog = CaptureLog.NONE,
     private val onProgress: (StationProgress) -> Unit,
 ) {
     /**
@@ -54,10 +64,17 @@ internal class StationRunner(
             return rejected(StationRejection.CAMERA_CHANGED, "${frames.intrinsics}")
         }
 
-        val decoder = withContext(worker) { decoders.create(params.ledCount, config.decodeOptions) }
+        // The touch on the shutter rocks the phone: the reference frames, which every other frame is compared
+        // with, wait until it has calmed down. Nothing is sent meanwhile; the garland shows what aiming left on it.
+        // A phone on a tripod rocks longer.
+        val settleMs = if (method == CaptureMethod.TURN_OBJECT) config.turnSettleMs else config.stationSettleMs
+        if (settleMs > 0) delay(settleMs)
+        val decoder = withContext(worker) { decoders.create(params.ledCount, options) }
         val total = decoder.framesTotal.coerceAtLeast(0)
-        // A decoder that never finishes must not keep the garland flashing for ever.
-        val frameLimit = 4 * total + 16
+        // A decoder that never finishes must not keep the garland flashing for ever. The bound leaves room for
+        // every retry the motion tolerance allows (retries + 1 frames per pattern), and for every pattern shown
+        // again after a failed pair (once per pair: pattern, complement, pattern, complement).
+        val frameLimit = 2 * (options.retriesInRow + 1) * total + 16
         var taken = 0
         var aborted = false
         onProgress(StationProgress(0, total, 0))
@@ -72,6 +89,8 @@ internal class StationRunner(
                 if (aborted) break
                 val ackNs = link.frame(pattern.mask, level)
                 var afterNs = gate.thresholdNs(ackNs, params.showMs)
+                // the pattern on show stands as long as the decoder stays at it
+                val shownAt = decoder.framesDone
                 do {
                     // The lag is not time to wait: most of it is the offset of the camera clock (minutes, with a
                     // timestamp base other than the rig's), and the frame that passes it is exposed and delivered
@@ -82,14 +101,17 @@ internal class StationRunner(
                     taken++
                     // Not recycled: the decoder may keep its reference frames by reference.
                     val feedback = withContext(worker) { decoder.submit(frame) }
-                    // RETRY: the pattern still stands, the next frame of the camera will do
+                    log.line("station $stationId frame ${decoder.framesDone}/$total ${pattern.role} taken $taken: ${CaptureLog.feedback(feedback)}")
+                    // RETRY: mostly the pattern still stands and the next frame of the camera will do. A complement
+                    // that failed twice may be the fault of its pattern, though: the decoder then goes back to that
+                    // one, which the outer loop shows again, with a fresh acknowledgement and frame gate.
                     afterNs = maxOf(afterNs, frame.timestampNs)
                     onProgress(StationProgress(decoder.framesDone.coerceIn(0, total), total, taken))
                     if (feedback.verdict == FrameVerdict.ABORTED) aborted = true
                     if (taken >= frameLimit && feedback.verdict == FrameVerdict.RETRY) {
                         return rejected(StationRejection.INTERNAL_ERROR, "the decoder does not finish")
                     }
-                } while (feedback.verdict == FrameVerdict.RETRY)
+                } while (feedback.verdict == FrameVerdict.RETRY && decoder.framesDone == shownAt)
             }
         } finally {
             // also when the sequence is cut short: the sensor must not go on averaging
@@ -98,6 +120,12 @@ internal class StationRunner(
         val durationMs = (clock.nowNs() - startNs) / NS_PER_MS
         val result = withContext(worker) { decoder.result() }
         val diagnostics = result.diagnostics
+        log.line(
+            "station $stationId level $level $method ${options.motion}" +
+                " ${if (aborted) "aborted" else "decoded"} in $durationMs ms, frames $taken," +
+                " gravity spread ${CaptureLog.num(reading?.spreadDeg ?: Double.NaN, 1)} deg:" +
+                " ${CaptureLog.diagnostics(diagnostics)}",
+        )
         if (aborted) {
             return StationOutcome(null, StationResult.Rejected(StationRejection.ABORTED, diagnostics.problems, "", diagnostics))
         }
@@ -115,6 +143,7 @@ internal class StationRunner(
             headingDeg = gravity.headingDeg(),
             durationMs = durationMs,
             framesTaken = taken,
+            method = method,
         )
         // A logical camera may have switched lenses while the patterns ran.
         val cameraAfter = frames.meta

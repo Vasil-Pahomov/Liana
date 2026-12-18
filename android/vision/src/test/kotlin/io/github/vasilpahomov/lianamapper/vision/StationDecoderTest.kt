@@ -7,6 +7,7 @@ import io.github.vasilpahomov.lianamapper.base.model.FrameRole
 import io.github.vasilpahomov.lianamapper.base.model.FrameVerdict
 import io.github.vasilpahomov.lianamapper.base.model.LedPattern
 import io.github.vasilpahomov.lianamapper.base.model.LumaFrame
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.SimOptions
 import io.github.vasilpahomov.lianamapper.base.model.SimShape
 import io.github.vasilpahomov.lianamapper.base.model.StationDecodeResult
@@ -17,6 +18,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -272,9 +274,10 @@ class StationDecoderTest {
         val sim = garland(SimOptions(ledCount = 200, handShakePx = 2.0))
         val station = sim.station(-50.0)
         // the first pattern, a complement, a later pattern, the closing ALL: stale for longer than the retries last
+        // (with a complement, together with those of its pattern, which is taken again after two failures)
         for (position in listOf(2, 3, 6, 18)) {
-            val run = StationRun(sim, station, 8, staleAt = setOf(position), staleFrames = 5).run()
-            report("stale for 5 frames at $position", run)
+            val run = StationRun(sim, station, 8, staleAt = setOf(position), staleFrames = 8).run()
+            report("stale for 8 frames at $position", run)
             assertTrue(run.aborted, "position $position")
             assertEquals(listOf(StationProblem.FRAME_TIMING), run.result.diagnostics.problems, "position $position")
             assertTrue(run.result.observations.isEmpty())
@@ -560,6 +563,260 @@ class StationDecoderTest {
     }
 
     @Test
+    fun `a complement that fails twice against its pattern takes the pattern again`() {
+        val sim = garland(SimOptions(ledCount = 200, handShakePx = 1.0))
+        val station = sim.station(-50.0)
+        val plan = CodingPlan(200)
+        val pattern = plan.patterns[4]
+        val dark = sim.render(LedPattern.none(200), 8, station, 0)
+        var spoiled = 0
+        // the first frame of that pattern comes out dark (it passes the stale test: what was lit went dark), so
+        // its complement cannot fit it however often it is taken
+        val run = StationRun(sim, station, 8, alter = { frame, shown ->
+            if (shown.role == pattern.role && shown.bit == pattern.bit && spoiled++ == 0) LumaFrame(frame.width, frame.height, dark.data.copyOf(), frame.timestampNs) else frame
+        }).run()
+        val score = report("a dark pattern frame", run)
+        assertFalse(run.aborted)
+        assertEquals(2, spoiled)
+        // the pattern, the complement twice against it, the pattern again, the complement
+        assertEquals(19 + 3, run.framesTaken)
+        assertEquals(
+            listOf(StationProblem.CAMERA_MOVED, StationProblem.CAMERA_MOVED),
+            run.feedback.filter { it.verdict == FrameVerdict.RETRY }.map { it.problem },
+        )
+        assertEquals(0, score.wrong)
+        assertTrue(score.decodedVisible >= 0.9 * score.visible)
+        assertEquals(emptyList(), run.result.diagnostics.problems)
+
+        // declared still, the decoder does not go back: the complement is taken until the retries are used up,
+        // although the pattern would come out right a second time
+        var stillShown = 0
+        val still = StationRun(sim, station, 8, DecodeOptions(assumeStatic = true), alter = { frame, shown ->
+            if (shown.role == pattern.role && shown.bit == pattern.bit && stillShown++ == 0) {
+                LumaFrame(frame.width, frame.height, dark.data.copyOf(), frame.timestampNs)
+            } else {
+                frame
+            }
+        }).run()
+        assertTrue(still.aborted)
+        assertEquals(1, stillShown)
+    }
+
+    @Test
+    fun `a camera late after every pattern sent gets every bit right, also when the decoder goes back`() {
+        val sim = garland(SimOptions(ledCount = 200, handShakePx = 1.0))
+        val station = sim.station(-50.0)
+        // two frames late: the old handling, stale patterns and complements taken again, must stay as it was
+        val late = StationRun(sim, station, 8, lateFrames = 2).run()
+        val lateScore = report("two frames late after every pattern", late)
+        assertFalse(late.aborted)
+        assertEquals(0, lateScore.wrong)
+        assertTrue(lateScore.decodedVisible >= 0.9 * lateScore.visible)
+
+        // one frame late, and the first frame of a pattern comes out dark: its complement cannot fit it, the
+        // decoder goes back and the pattern is sent again - after which the first frame shows the complement that
+        // failed. Taken for the pattern, that frame and the late complement after it would turn the bit over.
+        val plan = CodingPlan(200)
+        val pattern = plan.patterns[4]
+        val dark = sim.render(LedPattern.none(200), 8, station, 0)
+        var shown = 0
+        val run = StationRun(sim, station, 8, lateFrames = 1, alter = { frame, picture ->
+            if (picture.role == pattern.role && picture.bit == pattern.bit && shown++ == 0) {
+                LumaFrame(frame.width, frame.height, dark.data.copyOf(), frame.timestampNs)
+            } else {
+                frame
+            }
+        }).run()
+        val score = report("one frame late, a dark pattern frame", run)
+        // the pattern, in the late first frame of its complement, sent again, in the late first frame of the
+        // complement sent after it
+        assertTrue(shown >= 4, "the pattern was shown $shown times: the decoder did not go back")
+        assertFalse(run.aborted)
+        assertEquals(0, score.wrong)
+        assertTrue(score.decodedVisible >= 0.9 * score.visible)
+    }
+
+    @Test
+    fun `a pattern taken again after two complements that read dark is not mistaken for them`() {
+        val sim = garland(SimOptions(ledCount = 200, handShakePx = 1.0))
+        val station = sim.station(-50.0)
+        val plan = CodingPlan(200)
+        // a pattern that lights fewer of the LEDs in view than its complement: a complement read dark everywhere
+        // then differs from the pattern in well under half of the mask, as from a stale frame of itself
+        val inView = (0 until 200).filter { sim.visible(it, station) }
+        val pattern = plan.patterns.filter { it.role == FrameRole.BIT_ON }
+            .filter { p -> inView.count { p.isLit(it) } >= 0.15 * inView.size }
+            .minBy { p -> inView.count { p.isLit(it) } }
+        val litShare = inView.count { pattern.isLit(it) }.toDouble() / inView.size
+        assertTrue(litShare < 0.4, "the pattern lights $litShare of the LEDs in view")
+        val complement = plan.patterns.first { it.role == FrameRole.BIT_OFF && it.bit == pattern.bit }
+        // The first two frames of the complement come out far too dark (as a frame smeared by the hand reads): they
+        // do not fit the pattern, which was fine, and the decoder goes back to it. What those frames read lit tells
+        // nothing then; the pattern taken again is held against the pattern frame it dropped.
+        var spoiled = 0
+        val alter = { frame: LumaFrame, shown: LedPattern ->
+            if (shown.role == complement.role && shown.bit == complement.bit && spoiled < 2) {
+                spoiled++
+                dimmed(frame, 0.2)
+            } else {
+                frame
+            }
+        }
+        val run = StationRun(sim, station, 8, alter = alter).run()
+        val score = report("two dark complement frames", run)
+        assertFalse(run.aborted)
+        // the pattern, the complement three times (twice dark), the pattern again
+        assertEquals(19 + 3, run.framesTaken)
+        assertEquals(
+            listOf(StationProblem.CAMERA_MOVED, StationProblem.CAMERA_MOVED),
+            run.feedback.filter { it.verdict == FrameVerdict.RETRY }.map { it.problem },
+        )
+        assertEquals(0, score.wrong)
+        assertTrue(score.decodedVisible >= 0.9 * score.visible)
+
+        // one frame late after every pattern sent: the first frame of the pattern sent again shows the complement,
+        // and is taken again; a late complement is no reason to go back
+        spoiled = 0
+        val late = StationRun(sim, station, 8, lateFrames = 1, alter = alter).run()
+        val lateScore = report("one frame late, two dark complement frames", late)
+        assertFalse(late.aborted)
+        assertEquals(2, spoiled)
+        assertEquals(0, lateScore.wrong)
+        assertTrue(lateScore.decodedVisible >= 0.9 * lateScore.visible)
+    }
+
+    @Test
+    fun `large spots and many spots that are no LEDs are registered in the default mode`() {
+        val sim = garland(SimOptions(ledCount = 50, spotSigmaPx = 3.5, handShakePx = 1.0))
+        val station = sim.station(-50.0)
+        val points = (0 until 50).filter { sim.visible(it, station) }.mapNotNull { sim.imagePosition(it, station, 0) }
+        val x0 = points.minOf { it.x }
+        val x1 = points.maxOf { it.x }
+        val y0 = points.minOf { it.y }
+        val y1 = points.maxOf { it.y }
+        // the glow of the garland broken up into small bumps around it, a new set in every coded frame
+        var frames = 0
+        val stray = { frame: LumaFrame, picture: LedPattern ->
+            if (picture.role != FrameRole.BIT_ON && picture.role != FrameRole.BIT_OFF) {
+                frame
+            } else {
+                val n = frames++
+                val data = frame.data.copyOf()
+                for (b in 0 until 40) {
+                    val t = (b * 0.618034 + n * 0.381966) % 1.0
+                    val away = 15.0 + 20.0 * ((b * 0.754877 + n * 0.569840) % 1.0)
+                    // around the box of the garland, by the perimeter
+                    val w = x1 - x0
+                    val h = y1 - y0
+                    val along = t * 2 * (w + h)
+                    val (bx, by) = when {
+                        along < w -> Pair(x0 + along, y0 - away)
+                        along < w + h -> Pair(x1 + away, y0 + along - w)
+                        along < 2 * w + h -> Pair(x1 - (along - w - h), y1 + away)
+                        else -> Pair(x0 - away, y1 - (along - 2 * w - h))
+                    }
+                    bump(data, frame.width, frame.height, bx.roundToInt(), by.roundToInt(), 150)
+                }
+                LumaFrame(frame.width, frame.height, data, frame.timestampNs)
+            }
+        }
+        val run = StationRun(sim, station, 8, alter = stray).run()
+        val score = report("large spots and stray bumps", run)
+        assertFalse(run.aborted)
+        assertEquals(0, score.wrong)
+        assertTrue(score.decodedVisible >= 0.8 * score.visible)
+        // fewer than half of the spots of a frame on the garland: registered by the LEDs its pattern lights
+        assertTrue(run.feedback.any { it.verdict == FrameVerdict.ACCEPTED && it.matchedShare < 0.5 })
+    }
+
+    @Test
+    fun `a coded frame whose picture brightened is no moved camera`() {
+        val sim = garland(SimOptions(ledCount = 200, handShakePx = 1.0))
+        val station = sim.station(-50.0)
+        var brightened = 0
+        val run = StationRun(sim, station, 8, alter = { frame, picture ->
+            if (picture.role == FrameRole.BIT_ON && brightened++ == 0) {
+                LumaFrame(frame.width, frame.height, ByteArray(frame.data.size) { min(255, (frame.data[it].toInt() and 0xFF) + 80).toByte() }, frame.timestampNs)
+            } else {
+                frame
+            }
+        }).run()
+        val score = report("a brightened frame", run)
+        assertFalse(run.aborted)
+        assertEquals(listOf(StationProblem.BRIGHT_BACKGROUND), run.feedback.filter { it.verdict == FrameVerdict.RETRY }.map { it.problem })
+        assertEquals(0, score.wrong)
+    }
+
+    @Test
+    fun `a hand-held camera forgives a picture that bends, the others do not`() {
+        val sim = garland(SimOptions(ledCount = 200, handShakePx = 1.0))
+        val station = sim.station(-50.0)
+        fun run(bend: Double, motion: MotionTolerance): StationRun {
+            val run = StationRun(sim, station, 8, DecodeOptions(motion = motion), alter = bending(bend)).run()
+            report("bend $bend px, $motion", run)
+            return run
+        }
+        // spots of about 1.4 px sigma: a residual of 1 px with a tripod and steady hands, 1.5 px hand-held
+        for (motion in MotionTolerance.entries) {
+            val slight = run(1.0, motion)
+            assertFalse(slight.aborted, "$motion")
+            assertEquals(0, slight.score().wrong, "$motion")
+        }
+        for (motion in listOf(MotionTolerance.TRIPOD, MotionTolerance.STEADY)) {
+            val bent = run(1.5, motion)
+            assertTrue(bent.aborted, "$motion")
+            assertEquals(listOf(StationProblem.CAMERA_MOVED), bent.result.diagnostics.problems, "$motion")
+        }
+        val handHeld = run(1.5, MotionTolerance.HANDHELD)
+        val score = handHeld.score()
+        assertFalse(handHeld.aborted)
+        assertEquals(0, score.wrong)
+        assertTrue(score.decodedVisible >= 0.9 * score.visible)
+        assertEquals(0, score.beyondThreeSigma)
+        // and beyond its tolerance the cause is still named right
+        for (bend in listOf(2.0, 3.0)) {
+            val far = run(bend, MotionTolerance.HANDHELD)
+            assertTrue(far.aborted, "bend $bend")
+            assertEquals(listOf(StationProblem.CAMERA_MOVED), far.result.diagnostics.problems, "bend $bend")
+            assertEquals(0, far.score().wrong)
+        }
+    }
+
+    /**
+     * Frames bent a little more each: parts of the picture [WAVE_PX] apart shift against each other, by up to
+     * [amplitudePx] each way by the last frame of a station - the way the near and the far LEDs of a tree move
+     * apart as the hand moves the phone (parallax), which no affine transform takes out.
+     */
+    private fun bending(amplitudePx: Double): (LumaFrame, LedPattern) -> LumaFrame {
+        var n = 0
+        return { frame, _ -> bend(frame, amplitudePx * n++ / 19.0) }
+    }
+
+    private fun bend(frame: LumaFrame, amplitudePx: Double): LumaFrame {
+        if (amplitudePx == 0.0) return frame
+        val w = frame.width
+        val h = frame.height
+        val out = ByteArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                // shown at (x, y): what was a wave of the other coordinate away
+                val sx = (x + amplitudePx * sin(2 * Math.PI * y / WAVE_PX)).coerceIn(0.0, w - 1.0)
+                val sy = (y + amplitudePx * sin(2 * Math.PI * x / WAVE_PX)).coerceIn(0.0, h - 1.0)
+                val x0 = sx.toInt()
+                val y0 = sy.toInt()
+                val x1 = minOf(x0 + 1, w - 1)
+                val y1 = minOf(y0 + 1, h - 1)
+                val fx = sx - x0
+                val fy = sy - y0
+                val top = frame.at(x0, y0) * (1 - fx) + frame.at(x1, y0) * fx
+                val bottom = frame.at(x0, y1) * (1 - fx) + frame.at(x1, y1) * fx
+                out[y * w + x] = (top * (1 - fy) + bottom * fy).roundToInt().toByte()
+            }
+        }
+        return LumaFrame(w, h, out, frame.timestampNs)
+    }
+
+    @Test
     fun `a still camera knocked before the closing frame is reported as moved, not as late`() {
         val sim = garland(SimOptions(ledCount = 200))
         val station = sim.station(-50.0)
@@ -628,7 +885,7 @@ class StationDecoderTest {
             assertEquals(LedPattern.maskSize(100), pattern.mask.size)
             var feedback: FrameFeedback
             do {
-                // the same object until a frame is accepted
+                // the same object until a frame is accepted (this run never makes the decoder go back)
                 assertSame(pattern, decoder.currentPattern())
                 val done = decoder.framesDone
                 // one frame of the fifth pattern is taken too early
@@ -915,4 +1172,33 @@ class StationDecoderTest {
             return LumaFrame(frame.width, frame.height, out)
         }
     }
+}
+
+/** the wavelength of [StationDecoderTest]'s bending of frames, pixels */
+private const val WAVE_PX = 160.0
+
+/** A small bump (sigma 1.2 px) of [amplitude] luma at ([x], [y]): a spot of its own, no LED. */
+private fun bump(data: ByteArray, width: Int, height: Int, x: Int, y: Int, amplitude: Int) {
+    for (dy in -3..3) {
+        for (dx in -3..3) {
+            val px = x + dx
+            val py = y + dy
+            if (px !in 0 until width || py !in 0 until height) continue
+            val add = (amplitude * exp(-(dx * dx + dy * dy) / (2 * 1.2 * 1.2))).roundToInt()
+            val i = py * width + px
+            data[i] = min(255, (data[i].toInt() and 0xFF) + add).toByte()
+        }
+    }
+}
+
+/** [frame] with its light above the ambient level of the simulator scaled by [share], in linear light. */
+private fun dimmed(frame: LumaFrame, share: Double): LumaFrame {
+    val lut = Srgb.toLinear
+    val ambient = lut[SimOptions().background]
+    val out = ByteArray(frame.data.size)
+    for (i in out.indices) {
+        val v = ambient + share * (lut[frame.data[i].toInt() and 0xFF] - ambient)
+        out[i] = (255.0 * Srgb.encode(v.coerceIn(0.0, 1.0))).roundToInt().toByte()
+    }
+    return LumaFrame(frame.width, frame.height, out, frame.timestampNs)
 }

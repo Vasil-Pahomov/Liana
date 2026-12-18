@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.vasilpahomov.lianamapper.app.R
 import io.github.vasilpahomov.lianamapper.base.model.AdviceKind
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.GUIDANCE_SECTORS
 import io.github.vasilpahomov.lianamapper.base.model.Reconstruction
 import io.github.vasilpahomov.lianamapper.capture.CaptureState
@@ -65,6 +66,8 @@ data class CoveragePlan(
     val phoneDeg: Double?,
     /** the turn walked since the last station, ending at the phone */
     val walkedArc: AzimuthArc?,
+    /** the object is turned in front of a fixed phone: the target is the next view, not a place to walk to */
+    val turned: Boolean = false,
 )
 
 /** A mark of the diagram that the key under it explains. */
@@ -151,15 +154,21 @@ fun coveragePlan(
 /**
  * The plan for a session: with a model, the stations it left out are placed by the gyroscope where possible;
  * without one, the first station stands at the front, the others follow by the measured turns, and the step
- * advised for the second station is shown. The target is hidden while a new model is computed (it is stale).
+ * advised for the second station is shown. The target is hidden while a new model is computed (it is stale). The
+ * phone and its walked arc are shown only for a walked turn ([walkedDeg]): not while the object is turned
+ * ([CoveragePlan.turned]).
  */
-fun coveragePlan(state: CaptureState): CoveragePlan {
+fun coveragePlan(state: CaptureState): CoveragePlan =
+    sessionPlan(state).copy(turned = state.method == CaptureMethod.TURN_OBJECT)
+
+private fun sessionPlan(state: CaptureState): CoveragePlan {
     val ids = state.stations.map { it.summary.stationId }
     val recon = state.reconstruction
+    val walked = walkedDeg(state)
     val hasModel = recon?.stations?.any { it.registered && it.azimuthDeg?.isFinite() == true } == true
     if (hasModel) {
         return coveragePlan(
-            recon, estimateCurrentAzimuthDeg(state), state.headingChangeDeg, estimateStationAzimuthsDeg(state), ids,
+            recon, estimateCurrentAzimuthDeg(state), walked, estimateStationAzimuthsDeg(state), ids,
             showTarget = !state.reconstructing,
         )
     }
@@ -174,7 +183,6 @@ fun coveragePlan(state: CaptureState): CoveragePlan {
         azimuth?.let { provisional[record.summary.stationId] = it }
     }
     val lastId = ids.lastOrNull()
-    val walked = state.headingChangeDeg?.takeIf { it.isFinite() }
     val current = if (lastId != null && walked != null) provisional[lastId]?.let { wrapDeg(it + walked) } else null
     val plan = coveragePlan(recon, current, walked, provisional, ids, showTarget = !state.reconstructing)
     // a reconstruction of the one station carries the advised step; while it is computed, the same rule applies
@@ -210,7 +218,9 @@ fun CoverageDiagram(state: CaptureState, modifier: Modifier = Modifier) {
 @Composable
 private fun CoverageCanvas(plan: CoveragePlan, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val description = stringResource(R.string.capture_coverage_description)
+    val description = stringResource(
+        if (plan.turned) R.string.capture_coverage_description_turn else R.string.capture_coverage_description,
+    )
     val neutral = colors.onSurface.copy(alpha = 0.14f)
     val garland = colors.onSurface.copy(alpha = 0.10f)
     val station = colors.onSurfaceVariant
@@ -295,11 +305,12 @@ private fun CoverageCanvas(plan: CoveragePlan, modifier: Modifier) {
                     CoverageMark.TARGET -> Canvas(Modifier.size(14.dp)) { drawTarget(center, size.minDimension * 0.75f, target, outline) }
                 }
                 Spacer(Modifier.width(4.dp))
-                Text(
-                    stringResource(if (mark == CoverageMark.PHONE) R.string.capture_coverage_you else R.string.capture_coverage_next),
-                    style = labelStyle,
-                    maxLines = 1,
-                )
+                val label = when {
+                    mark == CoverageMark.PHONE -> R.string.capture_coverage_you
+                    plan.turned -> R.string.capture_coverage_next_turn
+                    else -> R.string.capture_coverage_next
+                }
+                Text(stringResource(label), style = labelStyle, maxLines = 1)
             }
         }
     }

@@ -25,6 +25,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import io.github.vasilpahomov.lianamapper.app.R
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 
 /**
  * The compact bar at the top of the capture and the viewer screen: back, a title with up to three lines under it, and
@@ -97,10 +99,32 @@ internal class UiPreferences(context: Context) {
             if (value == null || !value.isFinite()) remove(KEY_BUDGET) else putFloat(KEY_BUDGET, value.toFloat())
         }
 
+    /**
+     * How still the user said the camera is held, last time; null until they chose. The same hands (or tripod)
+     * shoot the next session.
+     */
+    var motion: MotionTolerance?
+        get() = prefs.getString(KEY_MOTION, null)?.let { name -> MotionTolerance.entries.firstOrNull { it.name == name } }
+        set(value) = prefs.edit {
+            if (value == null) remove(KEY_MOTION) else putString(KEY_MOTION, value.name)
+        }
+
+    /**
+     * How the user reached the views last time, walking around or turning the object; null until they chose. A
+     * tabletop tree is turned again, a tall one walked around again.
+     */
+    var captureMethod: CaptureMethod?
+        get() = prefs.getString(KEY_METHOD, null)?.let { name -> CaptureMethod.entries.firstOrNull { it.name == name } }
+        set(value) = prefs.edit {
+            if (value == null) remove(KEY_METHOD) else putString(KEY_METHOD, value.name)
+        }
+
     private companion object {
         const val FILE = "ui"
         const val KEY_FLASH_WARNING = "flash_warning_acknowledged"
         const val KEY_BUDGET = "current_budget_a"
+        const val KEY_MOTION = "motion_tolerance"
+        const val KEY_METHOD = "capture_method"
     }
 }
 

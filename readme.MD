@@ -49,8 +49,9 @@
 1. Светодиоды в этом режиме горят белым без гамма-коррекции, каждый не ярче яркости, заданной на странице "Лента" (при яркости 0 режим не включается). Суммарный ток прошивка не ограничивает - это делает приложение, а картинки "горят все" и "горит половина" для блока питания тяжелее обычных эффектов.
 1. Хранение карты: `GET /api/ledmap` отдаёт файл карты, `POST /api/ledmap` принимает его (`multipart/form-data`, поле `map`), `DELETE /api/ledmap` удаляет. `GET /api/info` сообщает имя модуля, число светодиодов, яркость, порт WebSocket, есть ли карта и на сколько светодиодов хватит места. Карта лежит в файловой системе LittleFS (`/ledmap.bin`), поэтому загрузка образа файловой системы ("Upload Filesystem Image", `deploy.bat`) её стирает; приложение хранит свою копию. На ESP-01S (файловая система 64 КБ) места под карту нет: приложение работает, но карту в модуль не кладёт.
 1. Обнаружение: модуль объявляет mDNS-службу `_liana._tcp` (порт 80, TXT-записи `ws=81` и `api=1`), по ней приложение находит модули в сети. В режиме точки доступа адрес модуля - `192.168.4.1`.
+1. Положения светодиодов для эффектов: прошивка читает карту (если она того же числа светодиодов, что и лента) и отдаёт эффектам по 4 байта на светодиод - `x`, `y`, `z` и азимут вокруг оси. Используется ли карта, сообщают `mapUsable` в состоянии и `map.usable` в `GET /api/info`. Подробности - в разделе 9 `docs/mapping.md`.
 
-Эффектов, которые используют карту, пока нет: прошивка только хранит и отдаёт файл.
+Карту пока используют два эффекта: "Статика" берёт из неё высоту светодиодов, а "Проверка карты" показывает карту на самой гирлянде - красная полоса идёт слева направо, зелёная от зрителя вглубь, синяя снизу вверх, затем белый луч обходит гирлянду. Эффект доступен, только когда карта есть; по нему сразу видно неточную, зеркальную или повёрнутую карту. Остальных объёмных эффектов пока нет.
 
 ## Управление по MQTT
 Соединение с брокером MQTT настраивается через web-интерфейс. Liana работает только как клиент MQTT.
@@ -115,8 +116,9 @@ What the firmware does for it:
 1. In this mode the LEDs are white without gamma correction, each one no brighter than the brightness set on the "Strip" settings page (with brightness 0 the mode does not start). The firmware does not limit the total current - the app does, and the "all on" and "half on" patterns are harder on a power supply than regular animations.
 1. Map storage: `GET /api/ledmap` returns the map file, `POST /api/ledmap` accepts it (`multipart/form-data`, field `map`), `DELETE /api/ledmap` removes it. `GET /api/info` tells the unit name, the number of LEDs, the brightness, the WebSocket port, whether a map is stored and how many LEDs there is room for. The map lives in the LittleFS file system (`/ledmap.bin`), so uploading the file system image ("Upload Filesystem Image", `deploy.bat`) erases it; the app keeps its own copy. ESP-01S (64 KB file system) has no room for a map: the app works, but does not store the map in the unit.
 1. Discovery: the unit announces the mDNS service `_liana._tcp` (port 80, TXT records `ws=81` and `api=1`), which is how the app finds units on the network. In access point mode the unit is at `192.168.4.1`.
+1. LED positions for the animations: the firmware reads the map (if it is of as many LEDs as the strip) and gives the animations 4 bytes per LED - `x`, `y`, `z` and the azimuth about the axis. Whether the map is in use is told by `mapUsable` of the state and `map.usable` of `GET /api/info`. See section 9 of `docs/mapping.md` for details.
 
-There are no animations that use the map yet: the firmware only stores the file and gives it back.
+Two animations use the map so far: "Static" takes the height of the LEDs from it, and "Map test" shows the map on the garland itself - a red band goes from left to right, a green one from the viewer to the back, a blue one from the bottom to the top, then a white beam goes round the garland. It can be selected only while there is a map, and an inaccurate, mirrored or turned map shows at once. There are no other spatial animations yet.
 
 ## MQTT operation
 MQTT broker connection is set up in web interface. Liana works as MQTT client only.

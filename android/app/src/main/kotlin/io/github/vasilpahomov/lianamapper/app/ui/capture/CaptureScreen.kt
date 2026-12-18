@@ -50,6 +50,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -119,8 +122,10 @@ import io.github.vasilpahomov.lianamapper.app.core.lumaToArgb
 import io.github.vasilpahomov.lianamapper.app.ui.ScreenTopBar
 import io.github.vasilpahomov.lianamapper.app.ui.UiPreferences
 import io.github.vasilpahomov.lianamapper.app.ui.findActivity
+import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedObservation
 import io.github.vasilpahomov.lianamapper.base.model.LumaFrame
+import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.capture.CaptureNotice
 import io.github.vasilpahomov.lianamapper.capture.CapturePhase
 import io.github.vasilpahomov.lianamapper.capture.CaptureState
@@ -149,6 +154,7 @@ fun CaptureScreen(viewModel: MapperViewModel, modifier: Modifier = Modifier) {
     val demoPreview by viewModel.demoPreview.collectAsStateWithLifecycle()
     val resumeOffer by viewModel.resumeOffer.collectAsStateWithLifecycle()
     val autorun by viewModel.autorun.collectAsStateWithLifecycle()
+    val sessionSeq by viewModel.sessionSeq.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -160,10 +166,16 @@ fun CaptureScreen(viewModel: MapperViewModel, modifier: Modifier = Modifier) {
 
     val preferences = remember(context) { UiPreferences(context) }
     var flashAcknowledged by remember { mutableStateOf(preferences.flashWarningAcknowledged) }
-    LaunchedEffect(mode) {
+    // keyed by the session as well: a new session may come in the mode of the one before (a demo over a demo)
+    LaunchedEffect(mode, sessionSeq) {
         // a garland keeps its power supply: the limit the user set last applies to the new session (not to the
         // autorun, whose result must not depend on what was set by hand)
-        if (mode != SessionMode.None && !autorunRunning) preferences.currentBudgetA?.let(viewModel::setCurrentBudget)
+        if (mode != SessionMode.None && !autorunRunning) {
+            preferences.currentBudgetA?.let(viewModel::setCurrentBudget)
+            // and the user holds the phone as they did last time, walking around or turning the object
+            preferences.motion?.let(viewModel::setMotionTolerance)
+            preferences.captureMethod?.let(viewModel::setCaptureMethod)
+        }
     }
 
     // ------------------------------------------------------------------------------- camera permission
@@ -312,6 +324,7 @@ fun CaptureScreen(viewModel: MapperViewModel, modifier: Modifier = Modifier) {
                             DemoWalkControls(
                                 azimuthDeg = demoPreview?.azimuthDeg,
                                 enabled = demoWalkEnabled(state.phase, autorunRunning),
+                                turning = state.method == CaptureMethod.TURN_OBJECT,
                                 // the shutter says "Wait" until a preview of the new view (MappingController.cameraMoved)
                                 onWalk = viewModel::demoWalk,
                             )
@@ -344,6 +357,14 @@ fun CaptureScreen(viewModel: MapperViewModel, modifier: Modifier = Modifier) {
                 viewModel.setCurrentBudget(amperes)
             },
             onLevel = viewModel::setLevelOverride,
+            onMotion = { motion ->
+                preferences.motion = motion
+                viewModel.setMotionTolerance(motion)
+            },
+            onMethod = { method ->
+                preferences.captureMethod = method
+                viewModel.setCaptureMethod(method)
+            },
             onPause = viewModel::pauseByUser,
             onResume = viewModel::resumeByUser,
             onClear = viewModel::clearSession,
@@ -392,7 +413,7 @@ private fun NoticeSnackbars(state: CaptureState, host: SnackbarHostState) {
     LaunchedEffect(seq) {
         if (seq == shownSeq) return@LaunchedEffect
         shownSeq = seq
-        val text = notice?.let(CaptureTexts::notice)?.resolve(resources) ?: return@LaunchedEffect
+        val text = notice?.let { CaptureTexts.notice(it) }?.resolve(resources) ?: return@LaunchedEffect
         when (noticeTiming(notice)) {
             NoticeTiming.QUICK -> {
                 // longer when the accessibility settings ask for it, as the snackbar host does for its own timings
@@ -610,8 +631,13 @@ private fun AutorunBanner(progress: AutorunProgress, modifier: Modifier) {
     }
 }
 
+/**
+ * The buttons that walk the demo camera around the garland, and where it stands. While the object is turned
+ * ([turning]) they turn the virtual garland in front of a fixed camera instead, and the line tells how far it is
+ * turned. The step passed on is the same: the camera to the right is the garland turned clockwise.
+ */
 @Composable
-private fun DemoWalkControls(azimuthDeg: Double?, enabled: Boolean, onWalk: (Double) -> Unit) {
+private fun DemoWalkControls(azimuthDeg: Double?, enabled: Boolean, turning: Boolean, onWalk: (Double) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -619,13 +645,25 @@ private fun DemoWalkControls(azimuthDeg: Double?, enabled: Boolean, onWalk: (Dou
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
-            for (step in DEMO_WALK_STEPS) {
-                // positive = to the right = counter-clockwise seen from above, the sense of the advice
+            for (step in demoSteps(turning)) {
+                // positive = to the right = counter-clockwise seen from above, the sense of the advice; turning, the
+                // garland goes clockwise, its near side to the left
                 val right = step > 0
                 val description = stringResource(
-                    if (right) R.string.screen_capture_walk_right_description else R.string.screen_capture_walk_left_description,
+                    when {
+                        turning && right -> R.string.screen_capture_turn_cw_description
+                        turning -> R.string.screen_capture_turn_ccw_description
+                        right -> R.string.screen_capture_walk_right_description
+                        else -> R.string.screen_capture_walk_left_description
+                    },
                     abs(step),
                 )
+                val label = when {
+                    turning && right -> R.string.screen_capture_turn_cw
+                    turning -> R.string.screen_capture_turn_ccw
+                    right -> R.string.screen_capture_walk_right
+                    else -> R.string.screen_capture_walk_left
+                }
                 OutlinedButton(
                     onClick = { onWalk(step.toDouble()) },
                     enabled = enabled,
@@ -634,16 +672,19 @@ private fun DemoWalkControls(azimuthDeg: Double?, enabled: Boolean, onWalk: (Dou
                         .heightIn(min = 48.dp)
                         .semantics { contentDescription = description },
                 ) {
-                    Text(stringResource(if (right) R.string.screen_capture_walk_right else R.string.screen_capture_walk_left, abs(step)))
+                    Text(stringResource(label, abs(step)))
                 }
             }
         }
         // the line is there before the first picture too: its coming would push the picture up
+        val shownDeg = azimuthDeg?.takeIf { it.isFinite() }
         Text(
-            if (azimuthDeg != null && azimuthDeg.isFinite()) {
-                stringResource(R.string.screen_capture_demo_position, CaptureTexts.azimuth(azimuthDeg).resolve())
-            } else {
+            if (shownDeg == null) {
                 ""
+            } else if (turning) {
+                CaptureTexts.demoTurned(shownDeg).resolve()
+            } else {
+                stringResource(R.string.screen_capture_demo_position, CaptureTexts.azimuth(shownDeg).resolve())
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -653,7 +694,13 @@ private fun DemoWalkControls(azimuthDeg: Double?, enabled: Boolean, onWalk: (Dou
 }
 
 /** degrees the demo camera walks per tap: positive to the right */
-private val DEMO_WALK_STEPS = intArrayOf(-15, -5, 5, 15)
+private val DEMO_WALK_STEPS = listOf(-15, -5, 5, 15)
+
+/**
+ * The steps of the demo buttons from left to right ([DEMO_WALK_STEPS]). Turning the garland ([turning]), the
+ * steps that turn it clockwise, its near side to the left, come first: the same steps in the reverse order.
+ */
+internal fun demoSteps(turning: Boolean): List<Int> = if (turning) DEMO_WALK_STEPS.reversed() else DEMO_WALK_STEPS
 
 /**
  * The coverage on the left, the shutter in the middle, the map and the stations on the right. The shutter follows
@@ -751,6 +798,8 @@ private fun CaptureSheetHost(
     onRemoveStation: (Int) -> Unit,
     onBudget: (Double) -> Unit,
     onLevel: (Int?) -> Unit,
+    onMotion: (MotionTolerance) -> Unit,
+    onMethod: (CaptureMethod) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onClear: () -> Unit,
@@ -776,7 +825,7 @@ private fun CaptureSheetHost(
                 }
                 CaptureSheet.SETTINGS -> {
                     SheetTitle(stringResource(R.string.screen_capture_settings_title))
-                    SettingsContent(state, onBudget, onLevel, onPause, onResume, onClear)
+                    SettingsContent(state, onBudget, onLevel, onMotion, onMethod, onPause, onResume, onClear)
                 }
                 CaptureSheet.NONE -> Unit
             }
@@ -789,11 +838,14 @@ private fun SheetTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsContent(
     state: CaptureState,
     onBudget: (Double) -> Unit,
     onLevel: (Int?) -> Unit,
+    onMotion: (MotionTolerance) -> Unit,
+    onMethod: (CaptureMethod) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onClear: () -> Unit,
@@ -837,6 +889,48 @@ private fun SettingsContent(
         Hint(stringResource(R.string.screen_capture_level_hint))
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
 
+        // how the views are reached: the phone carried around the garland, or the object turned in front of it
+        Text(stringResource(R.string.screen_capture_method), style = MaterialTheme.typography.bodyLarge)
+        val methods = CaptureMethod.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            for ((i, method) in methods.withIndex()) {
+                SegmentedButton(
+                    selected = method == state.method,
+                    onClick = { onMethod(method) },
+                    shape = SegmentedButtonDefaults.itemShape(i, methods.size),
+                    icon = {},
+                ) { Text(stringResource(methodLabel(method)), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+        val turning = state.method == CaptureMethod.TURN_OBJECT
+        Hint(stringResource(methodHint(state.method)))
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        // how still the camera is held; a turned object is shot from a tripod, whatever was chosen for walking
+        val dimmed = MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
+        Text(
+            stringResource(R.string.screen_capture_motion),
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (turning) dimmed else Color.Unspecified,
+        )
+        val motions = MotionTolerance.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            for ((i, motion) in motions.withIndex()) {
+                SegmentedButton(
+                    selected = if (turning) motion == MotionTolerance.TRIPOD else motion == state.motion,
+                    onClick = { onMotion(motion) },
+                    shape = SegmentedButtonDefaults.itemShape(i, motions.size),
+                    enabled = !turning,
+                    // no check mark: three words have to fit a 360 dp phone, the fill shows the choice
+                    icon = {},
+                ) { Text(stringResource(motionLabel(motion)), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+        // a turned object: the choice above stays for the next walk, the note says what applies instead
+        val motionHint = if (turning) R.string.screen_capture_motion_turn_note else R.string.screen_capture_motion_hint
+        Hint(stringResource(motionHint))
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
         // the session
         if (state.phase is CapturePhase.Interrupted) {
             Button(onClick = onResume, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -871,6 +965,28 @@ private fun SettingsContent(
         )
     }
 }
+
+@StringRes
+private fun motionLabel(motion: MotionTolerance): Int = when (motion) {
+    MotionTolerance.TRIPOD -> R.string.screen_capture_motion_tripod
+    MotionTolerance.STEADY -> R.string.screen_capture_motion_steady
+    MotionTolerance.HANDHELD -> R.string.screen_capture_motion_handheld
+}
+
+@StringRes
+private fun methodLabel(method: CaptureMethod): Int = when (method) {
+    CaptureMethod.WALK_AROUND -> R.string.screen_capture_method_walk
+    CaptureMethod.TURN_OBJECT -> R.string.screen_capture_method_turn
+}
+
+@StringRes
+private fun methodHint(method: CaptureMethod): Int = when (method) {
+    CaptureMethod.WALK_AROUND -> R.string.screen_capture_method_walk_hint
+    CaptureMethod.TURN_OBJECT -> R.string.screen_capture_method_turn_hint
+}
+
+/** the Material alpha of a disabled control's text */
+private const val DISABLED_ALPHA = 0.38f
 
 @Composable
 private fun LabelledValue(label: String, value: String) {
@@ -927,9 +1043,10 @@ internal enum class NoticeTiming {
     QUICK,
 
     /**
-     * the snackbar's short time: a station added with something to do better next time, two sentences to read;
-     * a station turned down, which the guidance card repeats until the next station; an exposure step, which
-     * comes while the user aims and would otherwise cover the shutter
+     * the snackbar's short time: a station added with something to do better next time (a complaint, a sway, a
+     * view that repeats an earlier one), two sentences to read; a station turned down, which the guidance card
+     * repeats until the next station; an exposure step, which comes while the user aims and would otherwise
+     * cover the shutter
      */
     SHORT,
 
@@ -945,8 +1062,11 @@ private const val STALE_ALPHA = 0.45f
 
 internal fun noticeTiming(notice: CaptureNotice): NoticeTiming = when (notice) {
     is CaptureNotice.StationFinished -> when (val result = notice.result) {
-        is StationResult.Added ->
-            if (result.summary.problems.isEmpty() && !result.summary.phoneMoved) NoticeTiming.QUICK else NoticeTiming.SHORT
+        is StationResult.Added -> {
+            val summary = result.summary
+            val clean = summary.problems.isEmpty() && !summary.phoneMoved && summary.duplicateOf == null
+            if (clean) NoticeTiming.QUICK else NoticeTiming.SHORT
+        }
         // the guidance card keeps saying what went wrong; the user wants the shutter back to shoot again
         is StationResult.Rejected -> NoticeTiming.SHORT
     }
@@ -967,13 +1087,16 @@ internal const val DECODED_MAX_TURN_DEG = 4.0
 
 /**
  * The LEDs decoded at the last station, to be drawn over the picture while aiming from about where they were
- * shot; null when there is nothing to show (no station added last, or the phone has turned away since).
+ * shot; null when there is nothing to show (no station added last, or the phone has turned away since). Never
+ * while the object is turned in front of the phone: it is turned after every station, and nothing measures that
+ * turn, so the dots would mark where the LEDs were.
  */
 internal fun decodedToShow(state: CaptureState): List<LedObservation>? {
     if (state.phase != CapturePhase.Aiming) return null
     val added = state.lastStation as? StationResult.Added ?: return null
     val id = added.summary.stationId
     val station = state.stations.lastOrNull { it.summary.stationId == id }?.capture ?: return null
+    if (state.method == CaptureMethod.TURN_OBJECT || station.meta.method == CaptureMethod.TURN_OBJECT) return null
     val turn = state.headingChangeDeg
     if (turn == null) {
         // Without a gyroscope nothing tells that the phone moved: the dots stay. With one, an unknown turn (the

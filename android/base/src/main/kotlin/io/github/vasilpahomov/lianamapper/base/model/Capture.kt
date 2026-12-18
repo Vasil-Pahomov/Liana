@@ -162,7 +162,9 @@ enum class FrameVerdict {
 
     /**
      * The frame does not show the current pattern (it is stale) or could not be registered to the reference.
-     * The pattern is unchanged: take another camera frame and submit it, without sending the pattern again.
+     * Take another camera frame of [StationDecoder.currentPattern] and submit it. Mostly the pattern is unchanged
+     * and need not be sent again; but when a complement does not fit its pattern twice as if the camera moved, the
+     * decoder goes back to the pattern (the fault may be in either frame), and that one has to be shown again first.
      */
     RETRY,
 
@@ -176,7 +178,30 @@ data class FrameFeedback(
     val peaks: Int = 0,
     /** estimated shift of the frame against the reference frame, pixels */
     val shiftPx: Double = 0.0,
+    /** why the frame was not accepted (RETRY, ABORTED); null when it was, or when the decoder does not say */
+    val problem: StationProblem? = null,
+    /** median distance of the matched spots from where the registration puts them, pixels; NaN when not registered */
+    val residualPx: Double = Double.NaN,
+    /** share of the spots of the frame that the registration matched, 0..1; NaN when not registered */
+    val matchedShare: Double = Double.NaN,
 )
+
+/**
+ * How still the camera is held while a station is shot. The steadier, the tighter the tests by which the decoder
+ * tells a moved camera from a frame it can use: a loose test lets a frame read a little off the LEDs through, a
+ * tight one turns away frames that a shaking hand makes anyway. It has no say in where the LEDs come out: their
+ * positions are taken from the reference frames alone.
+ */
+enum class MotionTolerance {
+    /** on a tripod or put down on something: the tests of a still camera */
+    TRIPOD,
+
+    /** held with both hands, elbows resting on something or pressed to the body */
+    STEADY,
+
+    /** held freely in the hand: the loosest tests, more frames taken again */
+    HANDHELD,
+}
 
 /** Tunables of the decoder; the defaults are meant to work. */
 data class DecodeOptions(
@@ -187,7 +212,17 @@ data class DecodeOptions(
     val maxRetries: Int = 3,
     /** the camera is known to be still: frames are not registered to the reference (tripods, tests) */
     val assumeStatic: Boolean = false,
-)
+    /** how much motion of the camera the tests of a frame forgive */
+    val motion: MotionTolerance = MotionTolerance.STEADY,
+) {
+    /** How many times in a row the decoder answers RETRY at most: [maxRetries], hand-held at least [HANDHELD_RETRIES]. */
+    val retriesInRow: Int get() = if (motion == MotionTolerance.HANDHELD) maxOf(maxRetries, HANDHELD_RETRIES) else maxRetries
+
+    companion object {
+        /** a shaking hand spoils more frames: retried up to so many times in a row at least */
+        const val HANDHELD_RETRIES = 5
+    }
+}
 
 /**
  * Decodes one station: tells which pattern to show next and consumes the camera frame taken while it was shown.
@@ -197,10 +232,12 @@ data class DecodeOptions(
  * while (true) {
  *     val pattern = decoder.currentPattern() ?: break
  *     // show pattern.mask on the garland and wait until the LEDs have changed
+ *     val shownAt = decoder.framesDone
  *     do {
  *         // take a camera frame
  *         val feedback = decoder.submit(frame)
- *     } while (feedback.verdict == FrameVerdict.RETRY)
+ *         // RETRY: another frame of the same pattern - unless the decoder went back to the one before
+ *     } while (feedback.verdict == FrameVerdict.RETRY && decoder.framesDone == shownAt)
  * }
  * val result = decoder.result()
  * ```
@@ -210,13 +247,17 @@ data class DecodeOptions(
 interface StationDecoder {
     val ledCount: Int
 
-    /** The pattern to show now; the same object until a frame is accepted. Null when the sequence is over. */
+    /**
+     * The pattern to show now; null when the sequence is over. The same object until a frame is accepted, except
+     * after a [FrameVerdict.RETRY] with which the decoder went back to the pattern before ([framesDone] went down by
+     * one): that pattern must then be shown again before the next frame.
+     */
     fun currentPattern(): LedPattern?
 
     /** The camera frame taken while [currentPattern] was shown. Must not be called after the sequence is over. */
     fun submit(frame: LumaFrame): FrameFeedback
 
-    /** Frames accepted so far. */
+    /** Where the sequence stands: the frames accepted so far, less one for every time the decoder went back. */
     val framesDone: Int
 
     /** Frames of the whole sequence. */
@@ -238,6 +279,13 @@ enum class AimHint {
     NO_LEDS_VISIBLE,
     FEW_LEDS_VISIBLE,
     DIM_THE_ROOM,
+
+    /**
+     * Far more bright spots than the garland has LEDs: its light on walls and furniture, reflections, a halo the
+     * picture breaks up into many small ones. They say nothing about the LEDs: the exposure is not raised for them,
+     * the level only by the brightest spots, as many as the garland has LEDs; aim at the garland itself.
+     */
+    STRAY_LIGHT,
 
     /** spots are clipped even at the lowest LED level: move back or shorten the exposure */
     TOO_BRIGHT,
