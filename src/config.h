@@ -41,7 +41,8 @@
 // excluded from cycling are 16 bits wide.
 #define ANIM_COUNT 14
 // The effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md, section 9):
-// regular effects 10..13 and the map test, ANIMATION_MAPTEST_INDEX. 0 leaves them out of the firmware; their
+// regular effects 10..13, the map test, ANIMATION_MAPTEST_INDEX, and painting on the 3D model,
+// ANIMATION_PAINT_INDEX, with its commands and GET /api/paint. 0 leaves them out of the firmware; their
 // ids stay reserved and are unknown to such a unit. Tested by its value, unlike the SUPPORT_* flags above.
 // It is 0 for esp01s, whose file system has no room for a LED map: set in platformio.ini, [env:esp01s].
 #ifndef SUPPORT_MAP_EFFECTS
@@ -64,6 +65,7 @@
 #define ANIMATION_SOLID_INDEX 102
 #define ANIMATION_MAP_INDEX 103 // LED mapping mode: the effect is a stub, see below
 #define ANIMATION_MAPTEST_INDEX 104 // shows the stored LED map on the garland, see src/anim_maptest.cpp; SUPPORT_MAP_EFFECTS
+#define ANIMATION_PAINT_INDEX 105 // the picture painted on the 3D model (data/paint.htm), see src/anim_paint.cpp; SUPPORT_MAP_EFFECTS
 
 // LED mapping mode (docs/mapping.md): the companion app shows binary patterns on the strip through the unit and
 // films them to find the position of every LED. It is entered and driven over WebSocket ({"cmd":"map"}),

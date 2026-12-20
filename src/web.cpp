@@ -18,6 +18,7 @@ WebServer webServer(HTTP_PORT);
 #include "api.h"
 #include "time_of_day.h"
 #include "player.h"
+#include "anim.h"
 #include "mqtt.h"
 #include "restart_later.h"
 #include "websocket.h"
@@ -363,6 +364,22 @@ static void webOnLedmapPost() {
   webServer.send(200, "application/json", body);
 }
 
+#if SUPPORT_MAP_EFFECTS
+//The picture of the "paint" effect for the painting page (docs/mapping.md 9.5): 3 bytes (r, g, b) for every LED
+//of the strip; 204 when nothing has been painted yet. It is written over WebSocket, see src/websocket.cpp
+static void webOnPaintGet() {
+  static_assert(sizeof(Color) == 3, "the picture is sent as it lies in memory");
+  const Color* picture = anim.painted();
+  webServer.sendHeader("Cache-Control", "no-store");
+  if (picture == nullptr) {
+    webServer.send(204);
+    return;
+  }
+  //send_P() takes a pointer and a length on both cores, and reads RAM as well as flash
+  webServer.send_P(200, "application/octet-stream", (PGM_P)picture, (size_t)anim.leds() * sizeof(Color));
+}
+#endif
+
 //diagnostics: local time as the night mode sees it
 void webOnCurrentTime() {
   String resp = tz.dateTime();
@@ -390,6 +407,9 @@ void webSetup() {
   webServer.on("/api/ledmap", HTTP_GET, webOnLedmapGet);
   webServer.on("/api/ledmap", HTTP_POST, webOnLedmapPost, webOnLedmapUpload);
   webServer.on("/api/ledmap", HTTP_DELETE, webOnLedmapDelete);
+#if SUPPORT_MAP_EFFECTS
+  webServer.on("/api/paint", HTTP_GET, webOnPaintGet);
+#endif
 #if defined(ESP32)
   //webOnLedmapUpload() needs it; the server keeps only the headers it is asked for
   static const char* collected[] = { "Content-Type" };

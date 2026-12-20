@@ -70,6 +70,18 @@ public:
     void setSolidParams(const SolidParams& p);
     const SolidParams& solidParams() const { return solid; }
 
+    // The picture of the "paint" effect, one color per LED, black where nothing is painted. It is kept here: in
+    // memory only, until the unit restarts or the strip gets another number of LEDs. The memory is taken when
+    // the first color comes (3 bytes per LED), so a unit nobody paints on does without it.
+    // Takes the colors of a message of the painting page (src/paint.h), whether the effect plays or not. Returns
+    // nullptr, or why nothing has changed: "format" (not a message for this strip), "nostrip" (no memory for
+    // the strip), "memory" (none for the picture).
+    const char* paint(const uint8_t* msg, size_t len);
+    // makes the whole picture black
+    void paintClear();
+    // the colors, leds() of them; nullptr when nothing has been painted yet
+    const Color* painted() const { return ledsNum > 0 ? picture : nullptr; }
+
 private:
     struct Slot {
         Effect* effect = nullptr;
@@ -86,6 +98,8 @@ private:
     LedGeometry geo;              // the effects of both slots read it through EffectContext::geo
     int outBrightness = 255;
     SolidParams solid;            // input of the "solid color" effect, see setSolidParams()
+    Color* picture = nullptr;     // colors of the "paint" effect, see paint()
+    int pictureLeds = 0;          // how many of them
 
     unsigned long nextFrameMs = 0;
     unsigned long transEndMs = 0; // when the current crossfade ends

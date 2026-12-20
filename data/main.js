@@ -1,7 +1,7 @@
 // Liana web UI. The effect and palette lists are built from GET /api/catalog,
 // the live state comes from the WebSocket on port 81 (JSON messages, see src/websocket.cpp).
-// Two effects are interactive and have buttons of their own below the lists: "magic" follows the
-// orientation of the device, "solid color" shows a color wheel and two switches while it plays.
+// Three effects are interactive and have buttons of their own below the lists: "paint" opens a page of its own
+// (paint.htm), "magic" follows the orientation of the device, "solid color" shows a color wheel and two switches.
 
 const ESP_WS = "ws://" + location.hostname + ":81/";
 const LONG_PRESS_MS = 1000;   // long press on an effect/palette excludes it from random cycling
@@ -98,28 +98,20 @@ function renderCatalog(cat) {
 	const anims = byId('anims');
 	const pals = byId('pals');
 	const magic = byId('magicc');
-	const solid = byId('solidc');
-	anims.innerHTML = '';
+	// where the button of an effect goes, by its kind; a kind that is not here gets no button
+	const boxes = {regular: anims, paint: byId('paintc'), magic: magic, solid: byId('solidc')};
+	for (const kind in boxes) boxes[kind].innerHTML = '';
 	pals.innerHTML = '';
-	magic.innerHTML = '';
-	solid.innerHTML = '';
 	solidId = null;
 
 	for (const e of cat.effects) {
-		if (e.kind === 'regular') {
-			const span = document.createElement('span');
-			span.textContent = e.title;
-			addChoice(anims, 'a', e.id, span, e.cyclable ? 'anim' : null);
-		} else if (e.kind === MAGIC_KIND) {
-			const span = document.createElement('span');
-			span.textContent = e.title.toUpperCase();
-			addChoice(magic, 'a', e.id, span, null);
-		} else if (e.kind === SOLID_KIND) {
-			const span = document.createElement('span');
-			span.textContent = e.title.toUpperCase();
-			addChoice(solid, 'a', e.id, span, null);
-			solidId = e.id;
-		}
+		const box = boxes[e.kind];
+		if (!box) continue;
+		const span = document.createElement('span');
+		span.textContent = box === anims ? e.title : e.title.toUpperCase();
+		const input = addChoice(box, 'a', e.id, span, e.cyclable ? 'anim' : null);
+		if (e.kind === SOLID_KIND) solidId = e.id;
+		if (e.kind === 'paint') input.addEventListener('click', function() { location.href = 'paint.htm'; });
 	}
 	// the magic effect needs the device orientation sensors
 	magic.style.display = (window.DeviceOrientationEvent && magic.children.length > 0) ? '' : 'none';

@@ -427,7 +427,8 @@ void Player::setNight(bool night)
 
     // the effect follows the night right away rather than at a later random change, which may be up to
     // CYCLE_SECONDS_MAX away; the start animation is left to finish and pickNext() takes over after it,
-    // an interactive effect (magic, solid color) chosen by hand is left alone
+    // an interactive effect (magic, solid color, painting) chosen by hand is left alone: tick() takes it off
+    // when its deadline comes, which its open page keeps postponing
     if (animInd > ANIMATION_START_INDEX && animInd < ANIM_COUNT) {
         int next = -1;
         if (night) {
@@ -475,6 +476,14 @@ void Player::tick()
 
     // the strip that is off or being updated never changes by itself
     if (animInd == ANIMATION_OFF_INDEX || animInd == ANIMATION_OTA_INDEX) return;
+
+    // Nor does the painted picture, whether its page is open or not: it stays until something else is selected.
+    // Only the night takes it off, as it does any effect chosen by hand: at once when no page holds it.
+    if (animInd == ANIMATION_PAINT_INDEX && !nightActive) {
+        // kept in the recent past: a deadline weeks old would look like one in the future (timeReached())
+        if (timeReached(deadline)) deadline = millis();
+        return;
+    }
 
     if (!timeReached(deadline)) return;
     deadline = millis() + settings.cycleMs();

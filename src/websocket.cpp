@@ -149,8 +149,15 @@ LianaWsServer webSocket(WS_PORT);
  *                    {"cmd":"point", "pos":0..255, "color":0..255, "boom":bool} - input for the "magic" effect
  *                    {"cmd":"solid", "color":"#RRGGBB", "flicker":bool, "sparks":bool} - input for the "solid color" effect;
  *                                                                       every field is optional, a missing one keeps its value
+ *                    {"cmd":"paint", "op":"clear"}                     - make the whole picture of the "paint" effect black
  * The state is sent to every client after any change; a change of "solid" is sent SOLID_NOTIFY_MS after the last one of a series.
  * Every client is pinged (WebSocket ping frames) and disconnected if it does not answer, see WS_PING_INTERVAL_MS.
+ *
+ * Painting (docs/mapping.md, section 9.5). The colors of the picture come as binary messages, the only ones of the protocol:
+ * byte 0x50, then 5 bytes for every LED that has changed: number (u16, little-endian), r, g, b; see src/paint.h. The colors are
+ * kept whatever effect plays and show at once if it is "paint" (105). They are not answered and not told to the other clients;
+ * the whole picture is at GET /api/paint. When the colors were not taken, their sender gets
+ * Server -> client:  {"type":"paint", "error":"format"|"nostrip"|"memory"}
  *
  * LED mapping mode (docs/mapping.md, section 2.1, is the reference). While it is on, "anim" of the state is 103, "mapping" is
  * true and the strip shows what the frame commands say. Unlike the commands above, each of these is answered, to its sender only:
@@ -213,7 +220,7 @@ static bool wsMapWasOn = false;
 // 10 times a second, and the heap of an ESP8266 with a long strip has little room for churn. The format is
 // a PSTR(): on ESP8266 a plain string literal takes RAM. The longest message, the answer to "begin", is
 // under 100 characters.
-static void wsMapSend(int num, PGM_P format, ...) {
+static void wsSendf(int num, PGM_P format, ...) {
   char text[128];
   va_list args;
   va_start(args, format);
@@ -223,11 +230,11 @@ static void wsMapSend(int num, PGM_P format, ...) {
 }
 
 static void wsMapSendError(int num, const char* op, const char* error) {
-  wsMapSend(num, PSTR("{\"type\":\"map\",\"op\":\"%s\",\"ok\":false,\"error\":\"%s\"}"), op, error);
+  wsSendf(num, PSTR("{\"type\":\"map\",\"op\":\"%s\",\"ok\":false,\"error\":\"%s\"}"), op, error);
 }
 
 static void wsMapSendEnd(int num, const char* reason) {
-  wsMapSend(num, PSTR("{\"type\":\"map\",\"op\":\"end\",\"reason\":\"%s\"}"), reason);
+  wsSendf(num, PSTR("{\"type\":\"map\",\"op\":\"end\",\"reason\":\"%s\"}"), reason);
 }
 
 // Every change of the player comes here. The mapping mode has many ways out, and all of them go through
@@ -271,7 +278,7 @@ static void wsHandleMap(uint8_t num, JsonObjectConst msg) {
       // after a WiFi glitch: its old connection stays the owner until the heartbeat drops it.
       wsMapSendEnd(previous, "preempted");
     }
-    wsMapSend(num,
+    wsSendf(num,
       PSTR("{\"type\":\"map\",\"op\":\"begin\",\"ok\":true,\"leds\":%d,\"maxLevel\":%d,\"showMs\":%d,\"timeoutMs\":%d}"),
       anim.leds(), player.mapMaxLevel(), anim.directShowMs(), (int)MAP_TIMEOUT_MS);
     return;
@@ -279,7 +286,7 @@ static void wsHandleMap(uint8_t num, JsonObjectConst msg) {
 
   bool isFrame = strcmp(op, "frame") == 0;
   if (!isFrame && strcmp(op, "hold") != 0 && strcmp(op, "end") != 0) {
-    wsMapSend(num, PSTR("{\"type\":\"map\",\"ok\":false,\"error\":\"op\"}"));
+    wsSendf(num, PSTR("{\"type\":\"map\",\"ok\":false,\"error\":\"op\"}"));
     return;
   }
 
@@ -310,9 +317,9 @@ static void wsHandleMap(uint8_t num, JsonObjectConst msg) {
     if (error == nullptr) {
       player.mapTouch();
       // sent after Show() has returned: the client counts "showMs" from this message
-      wsMapSend(num, PSTR("{\"type\":\"map\",\"op\":\"frame\",\"seq\":%ld,\"ok\":true}"), seq);
+      wsSendf(num, PSTR("{\"type\":\"map\",\"op\":\"frame\",\"seq\":%ld,\"ok\":true}"), seq);
     } else {
-      wsMapSend(num, PSTR("{\"type\":\"map\",\"op\":\"frame\",\"seq\":%ld,\"ok\":false,\"error\":\"%s\"}"), seq, error);
+      wsSendf(num, PSTR("{\"type\":\"map\",\"op\":\"frame\",\"seq\":%ld,\"ok\":false,\"error\":\"%s\"}"), seq, error);
     }
 
   } else if (error != nullptr) {
@@ -320,7 +327,7 @@ static void wsHandleMap(uint8_t num, JsonObjectConst msg) {
 
   } else if (strcmp(op, "hold") == 0) {
     player.mapTouch();
-    wsMapSend(num, PSTR("{\"type\":\"map\",\"op\":\"hold\",\"ok\":true}"));
+    wsSendf(num, PSTR("{\"type\":\"map\",\"op\":\"hold\",\"ok\":true}"));
 
   } else {
     // the answer, "end" with the reason "client", is sent by wsOnPlayerChange() like any other end
@@ -344,6 +351,16 @@ static void wsMapClientGone(uint8_t num) {
 static void wsMapEndIfOwnerGone() {
   if (wsMapOwner < 0 && player.mapping()) player.mapEnd("client");
 }
+
+#if SUPPORT_MAP_EFFECTS
+// new colors of the picture of the "paint" effect, see the protocol above
+static void wsHandlePaint(uint8_t num, const uint8_t* msg, size_t len) {
+  const char* error = anim.paint(msg, len);
+  if (error != nullptr) {
+    wsSendf(num, PSTR("{\"type\":\"paint\",\"error\":\"%s\"}"), error);
+  }
+}
+#endif
 
 static void wsHandleCommand(uint8_t num, JsonObjectConst msg) {
   const char* cmd = msg["cmd"] | "";
@@ -397,6 +414,11 @@ static void wsHandleCommand(uint8_t num, JsonObjectConst msg) {
     p.sparks = msg["sparks"] | p.sparks;
     player.setSolid(p); // the clients get the new state once the changes stop coming, see SOLID_NOTIFY_MS
 
+#if SUPPORT_MAP_EFFECTS
+  } else if (strcmp(cmd, "paint") == 0) {
+    if (strcmp(msg["op"] | "", "clear") == 0) anim.paintClear();
+#endif
+
   } else {
     Serial.printf("Unknown WS command: %s\n", cmd);
   }
@@ -430,6 +452,11 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length
         }
       }
       break;
+#if SUPPORT_MAP_EFFECTS
+    case WStype_BIN:
+      wsHandlePaint(num, payload, length);
+      break;
+#endif
     case WStype_PING:                     // the library has answered it already
     case WStype_PONG:                     // answer to a heartbeat ping, counted by the library
       break;

@@ -2,7 +2,8 @@
 // color math, palette interpolation, enable masks, the random cycling choice, time-of-day helpers
 // and the formats of the LED mapping mode (base64 frame mask, map file header, room for the map),
 // what the effects get of the LED map (positions of the LEDs, led_geometry.h),
-// and the math of the effects that draw by those positions (sweep.h).
+// the math of the effects that draw by those positions (sweep.h),
+// and the message with the colors painted on the web page (paint.h).
 #include <unity.h>
 #include <math.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include "map_codec.h"
 #include "led_geometry.h"
 #include "sweep.h"
+#include "paint.h"
 
 // the firmware defines these in Liana.cpp
 static unsigned int rngState = 12345;
@@ -2051,6 +2053,38 @@ void test_sweep_rise_takes_a_new_palette_in_its_stride() {
     }
 }
 
+// ---------- painting ----------
+
+void test_paint_message_sets_the_colors_of_its_leds() {
+    Color picture[300];
+    picture[5] = Color(1, 2, 3);
+    const uint8_t msg[] = { PAINT_MSG_TYPE, 0, 0, 255, 128, 64, 0x2B, 0x01, 7, 8, 9 }; // LEDs 0 and 299
+    TEST_ASSERT_TRUE(paintValid(msg, sizeof(msg), 300));
+    paintApply(msg, sizeof(msg), picture);
+    TEST_ASSERT_EQUAL_UINT8(255, picture[0].r);
+    TEST_ASSERT_EQUAL_UINT8(128, picture[0].g);
+    TEST_ASSERT_EQUAL_UINT8(64, picture[0].b);
+    TEST_ASSERT_EQUAL_UINT8(7, picture[299].r);
+    TEST_ASSERT_EQUAL_UINT8(9, picture[299].b);
+    TEST_ASSERT_EQUAL_UINT8(2, picture[5].g); // the others stay
+    TEST_ASSERT_EQUAL_UINT8(0, picture[298].r);
+}
+
+void test_paint_message_of_another_form_is_refused() {
+    const uint8_t msg[] = { PAINT_MSG_TYPE, 1, 0, 10, 20, 30, 9, 0, 10, 20, 30 };
+    TEST_ASSERT_TRUE(paintValid(msg, sizeof(msg), 10));
+    TEST_ASSERT_FALSE(paintValid(msg, sizeof(msg), 9));     // LED 9 is past the end, though LED 1 is not
+    TEST_ASSERT_FALSE(paintValid(msg, sizeof(msg), 0));
+    TEST_ASSERT_FALSE(paintValid(msg, sizeof(msg) - 1, 10)); // a record cut short
+    TEST_ASSERT_FALSE(paintValid(msg, 1, 10));               // no record
+    TEST_ASSERT_FALSE(paintValid(msg, 0, 10));
+    TEST_ASSERT_FALSE(paintValid(nullptr, 11, 10));          // an empty message of the library has no data
+    const uint8_t other[] = { 0x51, 1, 0, 10, 20, 30 };
+    TEST_ASSERT_FALSE(paintValid(other, sizeof(other), 10));
+    const uint8_t far[] = { PAINT_MSG_TYPE, 0xFF, 0xFF, 10, 20, 30 };
+    TEST_ASSERT_FALSE(paintValid(far, sizeof(far), 1024));
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     RUN_TEST(test_color_from_code);
@@ -2142,5 +2176,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_sweep_rise_ring_is_brightest_in_its_middle);
     RUN_TEST(test_sweep_rise_every_ring_keeps_its_color_all_the_way_up);
     RUN_TEST(test_sweep_rise_takes_a_new_palette_in_its_stride);
+    RUN_TEST(test_paint_message_sets_the_colors_of_its_leds);
+    RUN_TEST(test_paint_message_of_another_form_is_refused);
     return UNITY_END();
 }

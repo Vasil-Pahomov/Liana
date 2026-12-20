@@ -114,7 +114,7 @@ label span {
 }
 
 /* "solid color" effect: its button, and the panel with the color wheel and the switches shown while it plays */
-#magicc, #solidc, #solidp {
+#paintc, #magicc, #solidc, #solidp {
 	clear:both;
 }
 

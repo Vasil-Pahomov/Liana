@@ -12,6 +12,7 @@
 #include "timeutil.h"
 #include "map_codec.h"
 #include "ledmap.h"
+#include "paint.h"
 
 NeoPixelWrapper * strip;
 
@@ -199,6 +200,14 @@ bool Anim::reconfigure(int leds, int type)
     blank();
     release();
 
+    // The picture is a color per LED: it means nothing on a strip of another length, and its memory may be
+    // what the new strip needs. No effect reads it any more, release() has dropped them.
+    if (leds != pictureLeds) {
+        delete[] picture;
+        picture = nullptr;
+        pictureLeds = 0;
+    }
+
     if (!enoughHeapFor(leds, type)) {
         Serial.printf("Not enough memory for %d LEDs: free %u, largest block %u\n",
             leds, (unsigned)freeHeap(), (unsigned)largestFreeBlock());
@@ -250,6 +259,8 @@ void Anim::select(int effectId, int palInd)
     s.effect->setUp();
     if (info->id == ANIMATION_SOLID_INDEX) {
         static_cast<EffectSolid*>(s.effect)->setParams(solid, false);
+    } else if (info->id == ANIMATION_PAINT_INDEX) {
+        static_cast<EffectPaint*>(s.effect)->setPicture(picture);
     }
 
     transitioning = (slots[1 - cur].effect != nullptr);
@@ -370,5 +381,33 @@ void Anim::setSolidParams(const SolidParams& p)
     Slot& s = slots[cur];
     if (s.effect != nullptr && s.info->id == ANIMATION_SOLID_INDEX) {
         static_cast<EffectSolid*>(s.effect)->setParams(solid, true);
+    }
+}
+
+const char* Anim::paint(const uint8_t* msg, size_t len)
+{
+    if (!initialized) return "nostrip";
+    if (!paintValid(msg, len, ledsNum)) return "format";
+    if (picture == nullptr) {
+        size_t need = (size_t)ledsNum * sizeof(Color);
+        if (freeHeap() < need + HEAP_RESERVE) return "memory";
+        picture = new (std::nothrow) Color[ledsNum]; // black
+        if (picture == nullptr) return "memory";
+        pictureLeds = ledsNum;
+        for (Slot& s : slots) {
+            if (s.effect != nullptr && s.info->id == ANIMATION_PAINT_INDEX) {
+                static_cast<EffectPaint*>(s.effect)->setPicture(picture);
+            }
+        }
+    }
+    paintApply(msg, len, picture);
+    return nullptr;
+}
+
+void Anim::paintClear()
+{
+    if (picture == nullptr) return;
+    for (int i = 0; i < pictureLeds; i++) {
+        picture[i] = Color(0);
     }
 }

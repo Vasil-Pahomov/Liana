@@ -44,6 +44,7 @@ static const char* effectKind(int id)
 {
     if (id == ANIMATION_MAGIC_INDEX) return "magic";
     if (id == ANIMATION_SOLID_INDEX) return "solid";
+    if (id == ANIMATION_PAINT_INDEX) return "paint";
     if (id == ANIMATION_OTA_INDEX) return "ota";
     // not "regular": the web page must not draw a button for the mapping mode
     if (id == ANIMATION_MAP_INDEX) return "map";

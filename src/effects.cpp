@@ -34,6 +34,8 @@ const EffectInfo EFFECTS[] = {
     { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false, false },
 #if SUPPORT_MAP_EFFECTS
     { ANIMATION_MAPTEST_INDEX, "maptest", "Проверка карты", createEffectMapTest, false, true },
+    // the picture itself is a color per LED and needs no positions, but nobody can paint it without them
+    { ANIMATION_PAINT_INDEX, "paint",     "Рисование", createEffectPaint,     false, true },
 #endif
     { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false, false },
 };

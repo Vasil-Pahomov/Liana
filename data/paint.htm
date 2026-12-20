@@ -1,0 +1,83 @@
+<!DOCTYPE HTML>
+<html lang="ru-RU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Рисование на ёлке</title>
+<style>
+html, body { margin:0; height:100%; }
+body {
+	display:flex;
+	flex-direction:column;
+	height:100vh;
+	height:100dvh;
+	background:#000;
+	color:#fff;
+	font-family:verdana, sans-serif;
+	overflow:hidden;
+	-webkit-user-select:none;
+	user-select:none;
+	-webkit-touch-callout:none;
+}
+a { color:#1fa3ec; }
+button { font:inherit; color:#fff; cursor:pointer; }
+header, #tools { flex:none; padding:.5em; }
+header { display:flex; justify-content:space-between; align-items:center; }
+#view { flex:1; position:relative; min-height:0; min-width:0; }
+#scene { position:absolute; width:100%; height:100%; touch-action:none; cursor:crosshair; }
+#scene.turn { cursor:grab; }
+#note {
+	position:absolute;
+	left:50%;
+	top:.5em;
+	transform:translateX(-50%);
+	box-sizing:border-box;
+	width:max-content;
+	max-width:calc(100% - 1em);
+	padding:.6em .9em;
+	border-radius:.4em;
+	background:#222;
+	border:1px solid #666;
+	text-align:center;
+	line-height:1.4;
+}
+#show { margin:.5em auto 0; display:block; }
+.btn { border:2px solid #1fa3ec; border-radius:.3em; background:none; padding:.45em .8em; }
+.btn:disabled { border-color:#444; color:#888; cursor:default; }
+.btn[aria-pressed=true] { background:#1fa3ec; }
+#modes { display:flex; gap:.5em; max-width:32em; margin:0 auto .5em; }
+#modes .btn { flex:1; min-width:0; padding:.45em .2em; }
+#colors { display:grid; grid-template-columns:repeat(8, 1fr); gap:.4em; max-width:32em; margin:0 auto; }
+#colors button { height:2.4em; padding:0; border:2px solid #555; border-radius:.3em; }
+#colors button[aria-checked=true] { border-color:#fff; box-shadow:0 0 0 2px #000, 0 0 0 4px #1fa3ec; }
+/* black wipes the paint off: crossed out, or it would look like a gap in the palette */
+#colors .wipe { background:linear-gradient(to top right, #000 47%, #999 48%, #999 52%, #000 53%); }
+/* a phone held sideways: the tools go to the side, the tree keeps the height */
+@media (orientation:landscape) and (max-height:500px) {
+	body { display:grid; grid-template:auto 1fr / 1fr 15em; }
+	#view { grid-row:1 / 3; grid-column:1; }
+	header { grid-column:2; }
+	#tools { grid-column:2; overflow:auto; }
+	#colors { grid-template-columns:repeat(4, 1fr); }
+}
+</style>
+<script src="paint.js?v1"></script>
+</head>
+<body>
+	<header>
+		<a href="/">Назад</a>
+		<button class="btn" id="clear" type="button" disabled>Очистить</button>
+	</header>
+	<div id="view">
+		<canvas id="scene"></canvas>
+		<div id="note"><span id="noteText">Соединение...</span><button class="btn" id="show" type="button" style="display:none">Показать рисунок на ёлке</button></div>
+	</div>
+	<div id="tools">
+		<div id="modes">
+			<button class="btn" id="turn" type="button" aria-pressed="false">Вращение</button>
+			<button class="btn" id="paint" type="button" aria-pressed="true">Раскраска</button>
+		</div>
+		<div id="colors" role="radiogroup" aria-label="Цвет кисти"></div>
+	</div>
+</body>
+</html>

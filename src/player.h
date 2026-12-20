@@ -38,6 +38,8 @@ public:
     // explicit selection (any registered effect id but the mapping mode, a palette index); keeps playing for
     // a full interval. Ends the mapping mode if it is on (reason "player"): the last explicit command wins.
     // An effect that is not available() is not selected: nothing changes. Returns whether the effect was selected.
+    // The painted picture (ANIMATION_PAINT_INDEX) outlives the interval: cycling never replaces it. At night it
+    // gives way to the night effect like any other effect chosen by hand.
     bool select(int animId, int palInd);
     // Whether the effect can play now: it is registered, and if it draws by the positions of the LEDs
     // (EffectInfo::needsMap), the engine has them from the stored LED map. A map that has just been stored or

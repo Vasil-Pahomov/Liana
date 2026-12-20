@@ -109,6 +109,18 @@ private:
     Color shown();         // the color of this frame
 };
 
+// The picture painted on the 3D model of the garland on the web page, one color per LED. The picture is kept by
+// Anim rather than by the effect, so that it survives the effect; see Anim::paint().
+class EffectPaint : public Effect {
+public:
+    void setUp() override;
+    void run() override;
+    // nullptr: nothing has been painted yet, the garland is dark
+    void setPicture(const Color* p) { picture = p; }
+private:
+    const Color* picture = nullptr;
+};
+
 typedef Effect* (*EffectFactory)();
 
 struct EffectInfo {
@@ -161,6 +173,7 @@ Effect* createEffectSolid();
 Effect* createEffectOTA();
 Effect* createEffectMap();
 Effect* createEffectMapTest();
+Effect* createEffectPaint();
 Effect* createEffectOff();
 
 #endif
