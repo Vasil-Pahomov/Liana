@@ -28,4 +28,22 @@ inline int pickRandomEnabled(uint16_t disabledMask, int count, int from, int to,
     return -1;
 }
 
+// Whether an index in [from, to) other than `exclude` (-1: none) is enabled in the mask, that is whether
+// pickRandomEnabled() with the same arguments finds a candidate.
+inline bool hasEnabledOther(uint16_t disabledMask, int count, int from, int to, int exclude) {
+    for (int i = from; i < to; i++) {
+        if (i != exclude && isEnabled(disabledMask, i, count)) return true;
+    }
+    return false;
+}
+
+// The mask random cycling goes by: what the user has excluded and what cannot play now (`unavailableMask`).
+// When that leaves nothing in [from, to), `standIn` alone takes part, whatever the masks say of it: an item
+// the caller knows can always play. What the user has excluded never comes back by itself.
+inline uint16_t cyclingMask(uint16_t disabledMask, uint16_t unavailableMask, int count, int from, int to, int standIn) {
+    uint16_t mask = (uint16_t)(disabledMask | unavailableMask);
+    if (hasEnabledOther(mask, count, from, to, -1)) return mask;
+    return withEnabled(0xFFFF, standIn, count, true);
+}
+
 #endif

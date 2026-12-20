@@ -35,7 +35,18 @@
 // --------------
 // Animation config
 // --------------
-#define ANIM_COUNT 10 // number of regular animations (indices 0..ANIM_COUNT-1); 0 is the start animation, 1..ANIM_COUNT-1 are cycled randomly
+// Number of regular animations (indices 0..ANIM_COUNT-1); 0 is the start animation, 1..ANIM_COUNT-1 are cycled
+// randomly. Not every index has an effect in every build (see SUPPORT_MAP_EFFECTS), and not every effect can
+// play at every moment (EffectInfo::needsMap): Player::available() tells. At most 16: the masks of the effects
+// excluded from cycling are 16 bits wide.
+#define ANIM_COUNT 14
+// The effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md, section 9):
+// regular effects 10..13 and the map test, ANIMATION_MAPTEST_INDEX. 0 leaves them out of the firmware; their
+// ids stay reserved and are unknown to such a unit. Tested by its value, unlike the SUPPORT_* flags above.
+// It is 0 for esp01s, whose file system has no room for a LED map: set in platformio.ini, [env:esp01s].
+#ifndef SUPPORT_MAP_EFFECTS
+#define SUPPORT_MAP_EFFECTS 1
+#endif
 // how long an effect/palette plays before random cycling changes it; runtime value is cycleSeconds in config.json
 #define CYCLE_SECONDS 30
 #define CYCLE_SECONDS_MIN 5
@@ -52,7 +63,7 @@
 #define ANIMATION_OTA_INDEX 101
 #define ANIMATION_SOLID_INDEX 102
 #define ANIMATION_MAP_INDEX 103 // LED mapping mode: the effect is a stub, see below
-#define ANIMATION_MAPTEST_INDEX 104 // shows the stored LED map on the garland, see src/anim_maptest.cpp
+#define ANIMATION_MAPTEST_INDEX 104 // shows the stored LED map on the garland, see src/anim_maptest.cpp; SUPPORT_MAP_EFFECTS
 
 // LED mapping mode (docs/mapping.md): the companion app shows binary patterns on the strip through the unit and
 // films them to find the position of every LED. It is entered and driven over WebSocket ({"cmd":"map"}),
@@ -143,7 +154,11 @@
 #endif
 #define NIGHT_START_MINUTE (21 * 60) // local time, minutes since midnight (21:00)
 #define NIGHT_END_MINUTE (6 * 60)    // 06:00
-#define NIGHT_ANIMATION_INDEX 5 // stars
+// The default night effect, stars. It is also what the player falls back on when nothing else can play: at
+// night while the chosen night effect waits for the LED map, and in cycling when every effect the user has
+// left in it does (Player::nightAnim(), Player::cycleMask()). So it must be an effect of every build that
+// needs no LED map. data/setup.htm and the docs name it by its title, «Звёзды».
+#define NIGHT_ANIMATION_INDEX 5
 #define NIGHT_BRIGHTNESS 50
 
 #endif

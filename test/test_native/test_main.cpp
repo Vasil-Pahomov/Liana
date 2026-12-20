@@ -1,7 +1,8 @@
 // Host-side unit tests (pio test -e native) for the Arduino-free parts of the firmware:
 // color math, palette interpolation, enable masks, the random cycling choice, time-of-day helpers
 // and the formats of the LED mapping mode (base64 frame mask, map file header, room for the map),
-// and what the effects get of the LED map (positions of the LEDs, led_geometry.h).
+// what the effects get of the LED map (positions of the LEDs, led_geometry.h),
+// and the math of the effects that draw by those positions (sweep.h).
 #include <unity.h>
 #include <math.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include "time_of_day.h"
 #include "map_codec.h"
 #include "led_geometry.h"
+#include "sweep.h"
 
 // the firmware defines these in Liana.cpp
 static unsigned int rngState = 12345;
@@ -158,6 +160,49 @@ void test_palette_different_color_differs() {
     TEST_ASSERT_TRUE(c.colorDiff(Color(0xFF0000)) > 0);
 }
 
+
+// some palettes of src/palette.cpp, which is not built for the host
+static Color stripeColors[] = {
+    0xFF0000, 0x000000, 0xAB5500, 0x000000, 0xABAB00, 0x000000, 0x00FF00, 0x000000,
+    0x00AB55, 0x000000, 0x0000FF, 0x000000, 0x5500AB, 0x000000, 0xAB0055, 0x000000
+};
+static Palette palStripes = { 16, stripeColors };
+static Color twoColors[] = { 0x0057B8, 0xFFD700 };
+static Palette palTwo = { 2, twoColors };
+static Color fireColors[] = { 0x000000, 0x220000, 0x880000, 0xFF0000, 0xFF6600, 0xFFCC00 };
+static Palette palFire = { 6, fireColors };
+
+static bool sameColor(const Color& a, const Color& b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+
+void test_palette_cycle16_is_the_float_cycle_bit_for_bit() {
+    Palette* palettes[] = { &pal, &palStripes, &palTwo, &palFire };
+    for (Palette* p : palettes) {
+        long differ = 0;
+        for (long i = 0; i < 65536; i++) {
+            if (!sameColor(p->getPalColorCycle16((uint16_t)i), p->getPalColorCycle((float)i / 65536.0f))) differ++;
+        }
+        TEST_ASSERT_EQUAL_INT(0, differ);
+    }
+}
+
+void test_palette_cycle16_wraps_without_a_step() {
+    // the end of the turn is next to its start: no channel jumps there more than anywhere else
+    Palette* palettes[] = { &pal, &palStripes, &palTwo, &palFire };
+    for (Palette* p : palettes) {
+        Color first = p->getPalColorCycle16(0);
+        Color last = p->getPalColorCycle16(65535);
+        TEST_ASSERT_TRUE(sameColor(first, p->colors[0]));
+        TEST_ASSERT_INT_WITHIN(1, first.r, last.r);
+        TEST_ASSERT_INT_WITHIN(1, first.g, last.g);
+        TEST_ASSERT_INT_WITHIN(1, first.b, last.b);
+    }
+    // a palette of a power of two colors has every color as it is at a whole place
+    TEST_ASSERT_TRUE(sameColor(palTwo.colors[1], palTwo.getPalColorCycle16(32768)));
+    TEST_ASSERT_TRUE(sameColor(palStripes.colors[5], palStripes.getPalColorCycle16(5 * 4096)));
+}
+
 // ---------- enable masks ----------
 
 void test_enabled_count_counts_zero_bits() {
@@ -213,6 +258,53 @@ void test_pick_never_returns_start_animation() {
         int r = pickRandomEnabled(0, 10, 1, 10, -1, fakeRandom);
         TEST_ASSERT_TRUE(r >= 1 && r <= 9);
     }
+}
+
+void test_has_enabled_other_is_whether_pick_finds_one() {
+    const uint16_t masks[] = { 0x0000, 0x03FE, 0x03DE, 0x3FFE, 0x3C00, 0x3FDE, 0xFFFF, 0x0020 };
+    for (uint16_t mask : masks) {
+        for (int exclude = -1; exclude < 14; exclude++) {
+            nextRandom = 0;
+            bool found = pickRandomEnabled(mask, 14, 1, 14, exclude, fakeRandom) >= 0;
+            TEST_ASSERT_EQUAL(found, hasEnabledOther(mask, 14, 1, 14, exclude));
+        }
+    }
+    // the start animation (0) is outside the range: enabled or not, it is no candidate
+    TEST_ASSERT_FALSE(hasEnabledOther(0x3FFE, 14, 1, 14, -1));
+    // a single candidate is one for everything but itself
+    TEST_ASSERT_TRUE(hasEnabledOther(0x3FDE, 14, 1, 14, 0));
+    TEST_ASSERT_FALSE(hasEnabledOther(0x3FDE, 14, 1, 14, 5));
+}
+
+void test_cycling_mask_skips_what_cannot_play() {
+    const uint16_t noMap = 0x3C00; // the effects 10..13 wait for the LED map
+    // the user has excluded 2 and 3: they stay out, and so do the four that cannot play
+    TEST_ASSERT_EQUAL_HEX16(0x3C0C, cyclingMask(0x000C, noMap, 14, 1, 14, 5));
+    // nothing cannot play: the mask of the user as it is
+    TEST_ASSERT_EQUAL_HEX16(0x000C, cyclingMask(0x000C, 0, 14, 1, 14, 5));
+    // only the effects by the map are left in cycling, and they can play
+    TEST_ASSERT_EQUAL_HEX16(0x03FE, cyclingMask(0x03FE, 0, 14, 1, 14, 5));
+    for (int n = 0; n < 4; n++) {
+        nextRandom = n;
+        int r = pickRandomEnabled(cyclingMask(0x03FE, 0, 14, 1, 14, 5), 14, 1, 14, -1, fakeRandom);
+        TEST_ASSERT_TRUE(r >= 10 && r <= 13);
+    }
+}
+
+void test_cycling_mask_leaves_the_stand_in_when_nothing_can_play() {
+    const uint16_t noMap = 0x3C00;
+    // only the effects by the map are left in cycling and the map is gone: the stand-in alone, though the
+    // user has excluded it as well; nothing else of what the user has excluded comes back
+    uint16_t mask = cyclingMask(0x03FE, noMap, 14, 1, 14, 5);
+    for (int n = 0; n < 13; n++) {
+        nextRandom = n;
+        TEST_ASSERT_EQUAL_INT(5, pickRandomEnabled(mask, 14, 1, 14, -1, fakeRandom));
+    }
+    // and while it plays there is nothing to change it for
+    TEST_ASSERT_FALSE(hasEnabledOther(mask, 14, 1, 14, 5));
+    TEST_ASSERT_TRUE(hasEnabledOther(mask, 14, 1, 14, 0));
+    // one effect that can play is enough for the stand-in not to be needed
+    TEST_ASSERT_EQUAL_HEX16(0x3FFA, cyclingMask(0x03FA, noMap, 14, 1, 14, 5));
 }
 
 // ---------- Time of day ----------
@@ -1151,6 +1243,814 @@ void test_geo_load_is_the_same_through_any_buffer() {
     }
 }
 
+// ---------- the effects that draw by the positions of the LEDs (sweep.h) ----------
+
+static const int TREE_LEDS = 120;
+
+// A garland wound round a cone, `turns` turns of the wire from the foot to the top (negative: the other way),
+// evenly by the height. The cone is 255 units tall and 120 wide at the foot.
+static void makeTree(LedPos* pos, int n, float turns) {
+    for (int i = 0; i < n; i++) {
+        float h = (float)i / (float)(n - 1);
+        float a = h * turns * 2.0f * 3.14159265f;
+        float r = 60.0f * (1.0f - h);
+        float x = r * cosf(a), y = r * sinf(a);
+        pos[i].x = (uint8_t)(GEO_AXIS + (int)floorf(x + 0.5f));
+        pos[i].y = (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f));
+        pos[i].z = (uint8_t)floorf(h * 255.0f + 0.5f);
+        pos[i].az = geoAzimuth((int32_t)floorf(x * 100.0f), (int32_t)floorf(y * 100.0f));
+    }
+}
+
+static void assertAll(int expected, const int* field, int n) {
+    for (int i = 0; i < n; i++) TEST_ASSERT_EQUAL_INT(expected, field[i]);
+}
+
+void test_sweep_rings_field_follows_the_height() {
+    LedPos pos[TREE_LEDS];
+    makeTree(pos, TREE_LEDS, 8);
+    LedGeometry g;
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    int field[TREE_LEDS];
+    sweepField(g, SWEEP_RINGS, 0, field, TREE_LEDS);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[TREE_LEDS - 1]); // the last unit of the period, not the first of the next
+    for (int i = 1; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // the twist is of the spin only
+    int twisted[TREE_LEDS];
+    sweepField(g, SWEEP_RINGS, 1, twisted, TREE_LEDS);
+    TEST_ASSERT_EQUAL_MEMORY(field, twisted, sizeof(field));
+}
+
+void test_sweep_wave_field_follows_x() {
+    // the box is not about the axis: the places are counted from its own left edge
+    LedPos pos[] = { { 40, 128, 0, 128 }, { 90, 130, 50, 128 }, { 140, 126, 100, 0 }, { 240, 128, 30, 0 } };
+    LedGeometry g;
+    geoFinish(g, pos, 4, true, false);
+    int field[4];
+    sweepField(g, SWEEP_WAVE, 1, field, 4);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(50 * 65535 / 200, field[1]);
+    TEST_ASSERT_EQUAL_INT(100 * 65535 / 200, field[2]);
+    TEST_ASSERT_EQUAL_INT(65535, field[3]);
+}
+
+void test_sweep_spin_field_goes_round_without_a_seam() {
+    LedPos pos[] = {
+        // round the axis at one height
+        { 200, 128, 100, 0 }, { 128, 200, 100, 64 }, { 56, 128, 100, 128 }, { 128, 56, 100, 192 },
+        // on both sides of the seam of the azimuth
+        { 199, 126, 100, 255 }, { 199, 130, 100, 1 },
+        // the foot and the top, on the axis
+        { 128, 128, 0, 0 }, { 128, 128, 200, 0 },
+    };
+    const int n = 8;
+    LedGeometry g;
+    geoFinish(g, pos, n, true, true);
+    int field[n];
+    sweepField(g, SWEEP_SPIN, 0, field, n);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(16384, field[1]);
+    TEST_ASSERT_EQUAL_INT(32768, field[2]);
+    TEST_ASSERT_EQUAL_INT(49152, field[3]);
+    // a step of the azimuth is the same step of the place on both sides of the seam, once the period wraps
+    TEST_ASSERT_EQUAL_UINT16(256, (uint16_t)(field[0] - field[4]));
+    TEST_ASSERT_EQUAL_UINT16(256, (uint16_t)(field[5] - field[0]));
+    // ...and so of the colour: a sixteenth of the way between two colours of this palette
+    Color out[n];
+    sweepPalette(field, n, 12345, palStripes, out);
+    TEST_ASSERT_TRUE(out[4].colorDiff(out[0]) <= 3 * 16);
+    TEST_ASSERT_TRUE(out[0].colorDiff(out[5]) <= 3 * 16);
+
+    // twisted: the top is a whole period away from the foot, one way or the other
+    sweepField(g, SWEEP_SPIN, 1, field, n);
+    TEST_ASSERT_EQUAL_INT(0, field[6]);
+    TEST_ASSERT_EQUAL_INT(65535, field[7]);
+    TEST_ASSERT_EQUAL_INT(16384 + g.height(1) * 257, field[1]);
+    sweepField(g, SWEEP_SPIN, -1, field, n);
+    TEST_ASSERT_EQUAL_INT(-65535, field[7]);
+    TEST_ASSERT_EQUAL_INT(16384 - g.height(1) * 257, field[1]);
+}
+
+void test_sweep_garland_without_an_extent_changes_as_one() {
+    int field[4];
+    LedGeometry g;
+
+    // all the LEDs at one height, as a map has it: with a little noise. Nothing to lay the rings along
+    LedPos level[] = { { 10, 128, 0, 128 }, { 90, 128, 3, 128 }, { 170, 128, 1, 0 }, { 250, 128, 7, 0 } };
+    geoFinish(g, level, 4, true, false);
+    sweepField(g, SWEEP_RINGS, 0, field, 4);
+    assertAll(0, field, 4);
+    sweepRiseField(g, 2, field, 4);
+    assertAll(0, field, 4);
+
+    // an upright line: nothing to lay the wave across
+    LedPos upright[] = { { 128, 128, 0, 0 }, { 131, 127, 80, 0 }, { 126, 129, 170, 128 }, { 128, 128, 255, 0 } };
+    geoFinish(g, upright, 4, true, false);
+    sweepField(g, SWEEP_WAVE, 0, field, 4);
+    assertAll(0, field, 4);
+
+    // every extent is exactly zero (a map of LEDs in one place is not used, but the effects must not rely
+    // on that): nothing is divided by an extent
+    LedPos point[] = { { 128, 128, 0, 0 }, { 128, 128, 0, 0 }, { 128, 128, 0, 0 }, { 128, 128, 0, 0 } };
+    geoFinish(g, point, 4, true, false);
+    TEST_ASSERT_EQUAL_UINT8(0, g.zMax);
+    const SweepKind kinds[] = { SWEEP_RINGS, SWEEP_WAVE, SWEEP_SPIN };
+    for (SweepKind kind : kinds) {
+        for (int twist = -1; twist <= 1; twist++) {
+            sweepField(g, kind, twist, field, 4);
+            assertAll(0, field, 4);
+        }
+    }
+    sweepRiseField(g, 1, field, 4);
+    assertAll(0, field, 4);
+    TEST_ASSERT_EQUAL_INT(1, sweepRiseRings(g));
+}
+
+void test_sweep_spin_on_a_wall_turns_in_its_plane() {
+    // A wall 200 wide and 100 tall, without depth. About the axis of the garland it has two azimuths, one
+    // for each half; in its own plane, about its middle, it has them all
+    LedPos wall[] = {
+        { 228, 128, 50, 0 },   // the middle of the right edge
+        { 128, 128, 100, 0 },  // the middle of the top
+        { 28, 128, 50, 128 },  // the middle of the left edge
+        { 128, 128, 0, 0 },    // the middle of the bottom
+        { 228, 128, 100, 0 },  // the upper right corner: in units of the box half way from the right to the top
+    };
+    LedGeometry g;
+    geoFinish(g, wall, 5, true, false);
+    int field[5];
+    for (int twist = -1; twist <= 1; twist++) { // a wall is not twisted
+        sweepField(g, SWEEP_SPIN, twist, field, 5);
+        TEST_ASSERT_EQUAL_INT(0, field[0]);
+        TEST_ASSERT_EQUAL_INT(64 * 256, field[1]);
+        TEST_ASSERT_EQUAL_INT(128 * 256, field[2]);
+        TEST_ASSERT_EQUAL_INT(192 * 256, field[3]);
+        TEST_ASSERT_EQUAL_INT(32 * 256, field[4]);
+    }
+
+    // the same wall seen from its edge: it goes along y
+    LedPos edge[] = { { 128, 228, 50, 64 }, { 128, 128, 100, 0 }, { 128, 28, 50, 192 }, { 128, 128, 0, 0 } };
+    geoFinish(g, edge, 4, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 4);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(64 * 256, field[1]);
+    TEST_ASSERT_EQUAL_INT(128 * 256, field[2]);
+    TEST_ASSERT_EQUAL_INT(192 * 256, field[3]);
+}
+
+void test_sweep_spin_on_a_line_goes_along_it() {
+    int field[3];
+    LedGeometry g;
+    // an upright line: next to the axis the azimuth is noise, the palette goes up the line whatever the twist
+    LedPos upright[] = { { 128, 128, 0, 0 }, { 130, 127, 128, 200 }, { 127, 129, 255, 90 } };
+    geoFinish(g, upright, 3, true, false);
+    for (int twist = -1; twist <= 1; twist++) {
+        sweepField(g, SWEEP_SPIN, twist, field, 3);
+        TEST_ASSERT_EQUAL_INT(0, field[0]);
+        TEST_ASSERT_EQUAL_INT(128 * 257, field[1]);
+        TEST_ASSERT_EQUAL_INT(65535, field[2]);
+    }
+    // a level line: the palette goes along it, as the wave does
+    LedPos level[] = { { 8, 128, 2, 128 }, { 128, 129, 0, 0 }, { 248, 127, 3, 0 } };
+    geoFinish(g, level, 3, true, false);
+    sweepField(g, SWEEP_SPIN, 1, field, 3);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(120 * 65535 / 240, field[1]);
+    TEST_ASSERT_EQUAL_INT(65535, field[2]);
+}
+
+// A wall of 10 columns and 8 rows, 200 wide and 100 tall, turned by `yaw` degrees about the upright axis:
+// at 0 it faces the front of the map
+static void makeWall(LedPos* pos, float yaw) {
+    const float c = cosf(yaw * 3.14159265f / 180.0f), s = sinf(yaw * 3.14159265f / 180.0f);
+    for (int row = 0; row < 8; row++) {
+        for (int col = 0; col < 10; col++) {
+            float u = -100.0f + col * (200.0f / 9.0f);
+            float x = u * c, y = u * s;
+            LedPos& p = pos[row * 10 + col];
+            p.x = (uint8_t)(GEO_AXIS + (int)floorf(x + 0.5f));
+            p.y = (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f));
+            p.z = (uint8_t)floorf(row * (100.0f / 7.0f) + 0.5f);
+            p.az = geoAzimuth((int32_t)floorf(x * 100.0f), (int32_t)floorf(y * 100.0f));
+        }
+    }
+}
+
+void test_sweep_spin_on_a_turned_wall_turns_in_its_plane() {
+    // The front of the map is the first view of the mapping, which need not face the wall. Whatever angle
+    // the wall stands at, it turns in its plane as it does facing the front; about the axis it would have
+    // two azimuths, one for each half
+    LedPos front[80], turned[80];
+    makeWall(front, 0);
+    LedGeometry g;
+    geoFinish(g, front, 80, true, false);
+    int expected[80], field[80];
+    sweepField(g, SWEEP_SPIN, 0, expected, 80);
+    const float yaws[] = { 10, 20, 30, 45, 60, 80, 90, 125 };
+    for (float yaw : yaws) {
+        makeWall(turned, yaw);
+        geoFinish(g, turned, 80, true, false);
+        sweepField(g, SWEEP_SPIN, 1, field, 80);
+        for (int i = 0; i < 80; i++) {
+            // the positions are rounded to whole units after the turn
+            TEST_ASSERT_INT_WITHIN(3 * 256, 0, (int16_t)(uint16_t)(field[i] - expected[i]));
+        }
+    }
+    // turned by more than 135 degrees, it is the front wall seen from behind: its columns go the other way
+    makeWall(turned, 150);
+    geoFinish(g, turned, 80, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 80);
+    for (int row = 0; row < 8; row++) {
+        for (int col = 0; col < 10; col++) {
+            int16_t d = (int16_t)(uint16_t)(field[row * 10 + col] - expected[row * 10 + 9 - col]);
+            TEST_ASSERT_INT_WITHIN(3 * 256, 0, d);
+        }
+    }
+}
+
+void test_sweep_spin_on_a_slanted_or_sagging_line_goes_along_it() {
+    const int n = 21;
+    LedPos pos[n];
+    int field[n];
+    LedGeometry g;
+    // a straight line that climbs 30 degrees, as along a banister
+    for (int i = 0; i < n; i++) pos[i] = { (uint8_t)(28 + i * 10), 128, (uint8_t)floorf(i * 5.77f + 0.5f), 0 };
+    geoFinish(g, pos, n, true, false);
+    sweepField(g, SWEEP_SPIN, 1, field, n);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[n - 1]);
+    for (int i = 1; i < n; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // the same banister seen at 60 degrees to the front of the map
+    for (int i = 0; i < n; i++) {
+        float t = (i - 10) * 10.0f;
+        pos[i] = { (uint8_t)(128 + (int)floorf(t * 0.5f + 0.5f)), (uint8_t)(128 + (int)floorf(t * 0.8660254f + 0.5f)),
+                   (uint8_t)floorf(i * 5.77f + 0.5f), 0 };
+    }
+    geoFinish(g, pos, n, true, false);
+    sweepField(g, SWEEP_SPIN, 1, field, n);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[n - 1]);
+    for (int i = 1; i < n; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // one that falls 50 degrees to the right: closer to upright than to level, so the palette goes up it
+    for (int i = 0; i < n; i++) pos[i] = { (uint8_t)(60 + i * 8), 128, (uint8_t)floorf((20 - i) * 9.534f + 0.5f), 0 };
+    geoFinish(g, pos, n, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, n);
+    TEST_ASSERT_EQUAL_INT(0, field[n - 1]); // the lower end, on the right
+    TEST_ASSERT_EQUAL_INT(65535, field[0]);
+    // a level line that sags between its hooks by 16% of its length
+    for (int i = 0; i < n; i++) {
+        float t = (float)i / (n - 1) * 2.0f - 1.0f;
+        pos[i] = { (uint8_t)(28 + i * 10), (uint8_t)(127 + i % 3), (uint8_t)floorf(32.0f * t * t + 0.5f), 0 };
+    }
+    geoFinish(g, pos, n, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, n);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    for (int i = 1; i < n; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // an upright line on a wall that sways 30 units from side to side: the palette goes up
+    for (int i = 0; i < n; i++) {
+        pos[i] = { (uint8_t)(128 + (int)floorf(15.0f * sinf(i * 0.9f) + 0.5f)), 128, (uint8_t)(i * 12), 0 };
+    }
+    geoFinish(g, pos, n, true, false);
+    sweepField(g, SWEEP_SPIN, -1, field, n);
+    for (int i = 1; i < n; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+}
+
+void test_sweep_spin_on_a_long_wall_turns_round_its_middle() {
+    // A curtain 240 wide and 60 tall, four rows. In units of the box its corners are half way between its
+    // sides, as those of a square wall are: the colours go round its middle evenly, not in two halves
+    LedPos pos[40];
+    for (int row = 0; row < 4; row++) {
+        for (int col = 0; col < 10; col++) {
+            pos[row * 10 + col] = { (uint8_t)(8 + col * 240 / 9), 128, (uint8_t)(row * 20), 0 };
+        }
+    }
+    LedGeometry g;
+    geoFinish(g, pos, 40, true, false);
+    int field[40];
+    sweepField(g, SWEEP_SPIN, 0, field, 40);
+    TEST_ASSERT_EQUAL_INT(224 * 256, field[9]);  // the lower right corner
+    TEST_ASSERT_EQUAL_INT(160 * 256, field[0]);  // the lower left
+    TEST_ASSERT_EQUAL_INT(32 * 256, field[39]);  // the upper right
+    TEST_ASSERT_EQUAL_INT(96 * 256, field[30]);  // the upper left
+    // and every sixteenth of the period has some of the LEDs
+    int used = 0;
+    for (int s = 0; s < 16; s++) {
+        bool any = false;
+        for (int i = 0; i < 40; i++) any = any || (field[i] >> 12) == s;
+        if (any) used++;
+    }
+    TEST_ASSERT_EQUAL_INT(16, used);
+}
+
+void test_sweep_extents_at_the_noise_of_the_map() {
+    LedGeometry g;
+    int field[6];
+    // a height of 19 is noise, 20 is a height
+    LedPos z19[] = { { 28, 128, 0, 128 }, { 228, 128, 19, 0 } };
+    geoFinish(g, z19, 2, true, false);
+    sweepField(g, SWEEP_RINGS, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(0, field[1]);
+    sweepField(g, SWEEP_SPIN, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(65535, field[1]); // a level line
+    LedPos z20[] = { { 28, 128, 0, 128 }, { 228, 128, 20, 0 } };
+    geoFinish(g, z20, 2, true, false);
+    sweepField(g, SWEEP_RINGS, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(65535, field[1]);
+    sweepField(g, SWEEP_SPIN, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(65535, field[1]); // a slanted line
+    // so is a width
+    LedPos x19[] = { { 128, 128, 0, 0 }, { 147, 128, 255, 0 } };
+    geoFinish(g, x19, 2, true, false);
+    sweepField(g, SWEEP_WAVE, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(0, field[1]);
+    sweepField(g, SWEEP_SPIN, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(65535, field[1]); // an upright line
+    LedPos x20[] = { { 128, 128, 0, 0 }, { 148, 128, 255, 0 } };
+    geoFinish(g, x20, 2, true, false);
+    sweepField(g, SWEEP_WAVE, 0, field, 2);
+    TEST_ASSERT_EQUAL_INT(65535, field[1]);
+
+    // seen from above, the spin needs LEDs 20 apart too: below that a garland is an upright line, by the
+    // height; at 20 a line that bends goes along the bend
+    LedPos bent[] = { { 128, 128, 0, 0 }, { 148, 128, 128, 0 }, { 148, 128, 255, 0 } };
+    geoFinish(g, bent, 3, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 3);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[2]);
+    TEST_ASSERT_NOT_EQUAL(128 * 257, field[1]);
+    bent[1].x = bent[2].x = 147;
+    geoFinish(g, bent, 3, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 3);
+    TEST_ASSERT_EQUAL_INT(128 * 257, field[1]);
+    // seen at an angle, 19.9 apart is 20
+    bent[1].y = bent[2].y = 134;
+    geoFinish(g, bent, 3, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 3);
+    TEST_ASSERT_NOT_EQUAL(128 * 257, field[1]);
+    bent[1].x = bent[2].x = 146; // 19.0
+    geoFinish(g, bent, 3, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 3);
+    TEST_ASSERT_EQUAL_INT(128 * 257, field[1]);
+    // a box 60 wide is a wall from a height of 20, a level line below it
+    LedPos box[] = { { 98, 128, 0, 0 }, { 158, 128, 0, 0 }, { 98, 128, 20, 0 }, { 158, 128, 20, 0 } };
+    geoFinish(g, box, 4, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 4);
+    TEST_ASSERT_EQUAL_INT(32 * 256, field[3]); // the upper right corner in the plane of the wall
+    box[2].z = box[3].z = 19;
+    geoFinish(g, box, 4, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 4);
+    TEST_ASSERT_EQUAL_INT(65535, field[3]);    // the right end of the line
+
+    // A wall spreads across less than a quarter as far as along it (the standard deviations about its
+    // middle): with its corners 100 to either side of the middle, two LEDs 35 in front of it and behind it
+    // leave it a wall, 36 make it a volume
+    LedPos wall[] = {
+        { 28, 128, 0, 128 }, { 228, 128, 0, 0 }, { 28, 128, 100, 128 }, { 228, 128, 100, 0 },
+        { 128, 93, 50, 192 }, { 128, 163, 50, 64 },
+    };
+    geoFinish(g, wall, 6, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 6);
+    TEST_ASSERT_EQUAL_INT(32 * 256, field[3]); // the upper right corner in the plane of the wall
+    wall[4].y = 92;
+    wall[5].y = 164;
+    geoFinish(g, wall, 6, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 6);
+    TEST_ASSERT_EQUAL_INT(0, field[3]);        // its azimuth about the axis
+
+    // In the plane of a wall a line spreads across less than a quarter as far as along it: a line that sags
+    // by 45 between hooks 200 apart is a line (the sums of squares are 16.9 times apart), by 47 a wall (15.5)
+    const int n = 21;
+    LedPos sag[n];
+    int along[n];
+    for (int depth = 45; depth <= 47; depth += 2) {
+        for (int i = 0; i < n; i++) {
+            float t = (i - 10) / 10.0f;
+            sag[i] = { (uint8_t)(28 + i * 10), 128, (uint8_t)floorf(depth * t * t + 0.5f), 0 };
+        }
+        geoFinish(g, sag, n, true, false);
+        sweepField(g, SWEEP_SPIN, 0, along, n);
+        if (depth == 45) {
+            for (int i = 1; i < n; i++) TEST_ASSERT_TRUE(along[i] > along[i - 1]);
+        } else {
+            TEST_ASSERT_EQUAL_INT(96 * 256, along[0]); // the upper left end: in units of the box, a corner
+        }
+    }
+}
+
+void test_sweep_spread_finds_the_main_direction() {
+    // points along 30 degrees: sums of squares 1000 along, none across
+    SweepSpread s = sweepSpread(750.0f, 250.0f, 433.0127f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.8660254f, s.cu);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.5f, s.cv);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, s.along);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, s.across);
+    // 1000 along 120 degrees and 100 across: closer to v than to u, so it points to +v
+    s = sweepSpread(325.0f, 775.0f, -389.7114f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -0.5f, s.cu);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.8660254f, s.cv);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, s.along);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 100.0f, s.across);
+    // along -30 degrees: closer to u, so to +u (and to -v)
+    s = sweepSpread(750.0f, 250.0f, -433.0127f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.8660254f, s.cu);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -0.5f, s.cv);
+    // exactly between +u and -v: to +u and -v
+    s = sweepSpread(500.0f, 500.0f, -500.0f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.70710678f, s.cu);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -0.70710678f, s.cv);
+    // the same spread every way, or none: a direction all the same
+    s = sweepSpread(500.0f, 500.0f, 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, s.cu);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.cv);
+    TEST_ASSERT_EQUAL_FLOAT(500.0f, s.across);
+    s = sweepSpread(0.0f, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, s.cu);
+    // two spreads one float apart and no product: a direction, not a NaN (adding half the difference to d
+    // the other way round would cancel to 0)
+    s = sweepSpread(33554436.0f, 33554432.0f, 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, s.cu);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.cv);
+    s = sweepSpread(33554432.0f, 33554436.0f, 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.cu);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, s.cv);
+
+    // a level line exactly between the right and the front: the palette goes towards the right
+    LedPos diag[] = { { 78, 178, 0, 0 }, { 128, 128, 0, 0 }, { 178, 78, 0, 0 } };
+    LedGeometry g;
+    geoFinish(g, diag, 3, true, false);
+    int field[3];
+    sweepField(g, SWEEP_SPIN, 0, field, 3);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[2]);
+}
+
+void test_sweep_spin_tells_a_leaning_line_from_a_slim_tree() {
+    LedGeometry g;
+    int field[121];
+    // an upright line that leans 5 degrees, its map 4 units off to either side: seen from above, its lean
+    // and its noise are about as large, but it is far thinner than it is long, and the palette goes up it.
+    // Its azimuths about the axis it runs next to are noise
+    LedPos line[21];
+    for (int i = 0; i < 21; i++) {
+        line[i] = { (uint8_t)(128 + (int)floorf(i * 1.1f + 0.5f)), (uint8_t)(128 + 4 * (i % 3 - 1)), (uint8_t)(i * 12),
+                    (uint8_t)(i * 97) };
+    }
+    geoFinish(g, line, 21, true, false);
+    sweepField(g, SWEEP_SPIN, 1, field, 21);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[20]);
+    for (int i = 1; i < 21; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // The bound is a standard deviation a sixteenth of the one along it, across the upright plane through
+    // it and in that plane. 6 units to either side across it are beyond it: the azimuth
+    for (int i = 0; i < 21; i++) line[i].y = (uint8_t)(128 + 6 * (i % 3 - 1));
+    geoFinish(g, line, 21, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 21);
+    for (int i = 0; i < 21; i++) TEST_ASSERT_EQUAL_INT(line[i].az * 256, field[i]);
+    // 3 units back and forth along the lean, with the 4 across, are within it; 5 are not
+    for (int wobble = 3; wobble <= 5; wobble += 2) {
+        for (int i = 0; i < 21; i++) {
+            line[i].x = (uint8_t)(128 + (int)floorf(i * 1.1f + 0.5f) + wobble * ((i % 2) * 2 - 1));
+            line[i].y = (uint8_t)(128 + 4 * (i % 3 - 1));
+        }
+        geoFinish(g, line, 21, true, false);
+        sweepField(g, SWEEP_SPIN, 0, field, 21);
+        if (wobble == 3) {
+            for (int i = 1; i < 21; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+        } else {
+            for (int i = 0; i < 21; i++) TEST_ASSERT_EQUAL_INT(line[i].az * 256, field[i]);
+        }
+    }
+    // just within the bound, the sums of squares 256 times apart: across the plane (284 times)...
+    const int side[4] = { -1, 0, 1, 0 };
+    for (int i = 0; i < 21; i++) {
+        line[i].x = (uint8_t)(128 + (int)floorf(i * 1.1f + 0.5f));
+        line[i].y = (uint8_t)(128 + 6 * side[i % 4]);
+    }
+    geoFinish(g, line, 21, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 21);
+    for (int i = 1; i < 21; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // ...and in it (299 times)
+    const int wobble[3] = { 1, 1, -2 };
+    for (int i = 0; i < 21; i++) {
+        line[i].x = (uint8_t)(128 + (int)floorf(i * 1.1f + 0.5f) + 3 * wobble[i % 3]);
+        line[i].y = (uint8_t)(128 + 4 * side[i % 4]);
+    }
+    geoFinish(g, line, 21, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 21);
+    for (int i = 1; i < 21; i++) TEST_ASSERT_TRUE(field[i] > field[i - 1]);
+    // a line that falls exactly 45 degrees, as close to level as to upright: the palette goes to the right
+    for (int i = 0; i < 11; i++) {
+        line[i] = { (uint8_t)(78 + i * 10), 128, (uint8_t)(200 - i * 10), 0 };
+    }
+    geoFinish(g, line, 11, true, false);
+    sweepField(g, SWEEP_SPIN, 0, field, 11);
+    TEST_ASSERT_EQUAL_INT(0, field[0]);
+    TEST_ASSERT_EQUAL_INT(65535, field[10]);
+
+    // a garland that lies in a ring on a table: level, but not flat seen from above; it turns round its axis
+    LedPos ring[24];
+    for (int i = 0; i < 24; i++) {
+        float a = i * 2.0f * 3.14159265f / 24, x = 100.0f * cosf(a), y = 100.0f * sinf(a);
+        ring[i] = { (uint8_t)(GEO_AXIS + (int)floorf(x + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f)),
+                    (uint8_t)(i % 2), geoAzimuth((int32_t)(x * 100), (int32_t)(y * 100)) };
+    }
+    geoFinish(g, ring, 24, true, true);
+    sweepField(g, SWEEP_SPIN, 0, field, 24);
+    for (int i = 0; i < 24; i++) TEST_ASSERT_EQUAL_INT(ring[i].az * 256, field[i]);
+
+    // a tree 40 wide and 255 tall whose depth the map has squashed to 0.3: it turns round its axis
+    LedPos tree[121];
+    for (int i = 0; i < 120; i++) {
+        float h = i / 119.0f, a = h * 8 * 2.0f * 3.14159265f, r = 20.0f * (1.0f - h);
+        float x = r * cosf(a), y = 0.3f * r * sinf(a);
+        tree[i] = { (uint8_t)(GEO_AXIS + (int)floorf(x + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f)),
+                    (uint8_t)floorf(h * 255.0f + 0.5f), geoAzimuth((int32_t)(x * 100), (int32_t)(y * 100)) };
+    }
+    geoFinish(g, tree, 120, true, true);
+    sweepField(g, SWEEP_SPIN, 0, field, 120);
+    for (int i = 0; i < 120; i++) TEST_ASSERT_EQUAL_INT(tree[i].az * 256, field[i]);
+
+    // a slim tree with one LED far off it (a reflection the map kept): it still turns round its axis,
+    // though the box of its positions is a wall's
+    for (int i = 0; i < 120; i++) {
+        float h = i / 119.0f, a = h * 8 * 2.0f * 3.14159265f, r = 15.0f * (1.0f - h);
+        float x = r * cosf(a), y = r * sinf(a);
+        tree[i] = { (uint8_t)(60 + (int)floorf(x + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f)),
+                    (uint8_t)floorf(h * 255.0f + 0.5f), geoAzimuth((int32_t)(x * 100), (int32_t)(y * 100)) };
+    }
+    tree[120] = { 210, 128, 128, 0 };
+    geoFinish(g, tree, 121, true, true);
+    sweepField(g, SWEEP_SPIN, 0, field, 121);
+    for (int i = 0; i < 121; i++) TEST_ASSERT_EQUAL_INT(tree[i].az * 256, field[i]);
+}
+
+void test_sweep_palette_moves_towards_the_greater_places() {
+    const int field[] = { 1000, 1000 + 4096, -3000, 70000 };
+    Color before[4], after[4];
+    sweepPalette(field, 4, 500, palStripes, before);
+    sweepPalette(field, 4, 500 + 4096, palStripes, after);
+    // the colour of a place is that of the palette there, the phase taken off
+    TEST_ASSERT_TRUE(sameColor(palStripes.getPalColorCycle16(500), before[0]));
+    // what was at a place is 4096 further once the phase has grown by 4096
+    TEST_ASSERT_TRUE(sameColor(before[0], after[1]));
+    TEST_ASSERT_FALSE(sameColor(before[0], after[0]));
+    // a place outside the period wraps into it, a negative one as well
+    TEST_ASSERT_TRUE(sameColor(palStripes.getPalColorCycle16((uint16_t)(65536 - 3500)), before[2]));
+    TEST_ASSERT_TRUE(sameColor(palStripes.getPalColorCycle16(70000 - 65536 - 500), before[3]));
+    // and so does the phase: with a step that divides the period the frames repeat exactly
+    uint16_t phase = 500;
+    for (int frame = 0; frame < 512; frame++) phase = (uint16_t)(phase - 128);
+    sweepPalette(field, 4, phase, palStripes, after);
+    TEST_ASSERT_EQUAL_MEMORY(before, after, sizeof(before));
+}
+
+void test_sweep_turns_of_the_wire_choose_the_rings() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    const float turns[] = { 3, 4, 6, 8, 12, -8 };
+    for (float t : turns) {
+        makeTree(pos, TREE_LEDS, t);
+        geoFinish(g, pos, TREE_LEDS, true, true);
+        // the turns are counted whichever way the wire is wound; the top, where the wire is next to the
+        // axis, adds some noise
+        TEST_ASSERT_INT_WITHIN(96, (int)(fabsf(t) * 256), sweepTurns(g));
+        // rings as wide as these are whole on a garland of 7 turns or more, so two of them at a time;
+        // with fewer turns the ring is twice as wide, and alone
+        TEST_ASSERT_EQUAL_INT(fabsf(t) >= 7 ? 2 : 1, sweepRiseRings(g));
+    }
+}
+
+void test_sweep_turns_are_the_steps_of_the_azimuth_summed() {
+    // steps of an eighth of a turn: 55 of them are not 7 turns, 56 are
+    static LedPos pos[60];
+    LedGeometry g;
+    for (int steps = 55; steps <= 56; steps++) {
+        for (int i = 0; i <= steps; i++) pos[i] = { 128, 128, (uint8_t)(i * 4), (uint8_t)(i * 32) };
+        geoFinish(g, pos, steps + 1, true, true);
+        TEST_ASSERT_EQUAL_INT(steps * 32, sweepTurns(g));
+        TEST_ASSERT_EQUAL_INT(steps == 56 ? 2 : 1, sweepRiseRings(g));
+    }
+}
+
+void test_sweep_rise_field_has_the_rings_over_the_height() {
+    LedPos pos[TREE_LEDS];
+    makeTree(pos, TREE_LEDS, 8);
+    LedGeometry g;
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    int one[TREE_LEDS], two[TREE_LEDS];
+    sweepRiseField(g, 1, one, TREE_LEDS);
+    sweepRiseField(g, 2, two, TREE_LEDS);
+    TEST_ASSERT_EQUAL_INT(0, one[0]);
+    TEST_ASSERT_EQUAL_INT(65535, one[TREE_LEDS - 1]);
+    TEST_ASSERT_EQUAL_INT(2 * 65535, two[TREE_LEDS - 1]);
+    for (int i = 0; i < TREE_LEDS; i++) TEST_ASSERT_EQUAL_INT(2 * one[i], two[i]);
+}
+
+// three colours a ring can have, red, green and blue, and three it cannot
+static Color ringColors[] = { 0xFF0000, 0x000000, 0x00FF00, 0x220000, 0x0000FF, 0x3F3F3F };
+static Palette palRings = { 6, ringColors };
+
+// which of the three a LED shows: 0 red, 1 green, 2 blue; -1 when it is dark, 99 for anything else
+static int ringOf(const Color& c) {
+    if (c.r == 0 && c.g == 0 && c.b == 0) return -1;
+    if (c.g == 0 && c.b == 0) return 0;
+    if (c.r == 0 && c.b == 0) return 1;
+    if (c.r == 0 && c.g == 0) return 2;
+    return 99;
+}
+
+void test_sweep_lit_color_skips_what_would_not_be_seen() {
+    TEST_ASSERT_FALSE(sweepIsLit(Color(0x000000)));
+    TEST_ASSERT_FALSE(sweepIsLit(Color(63, 63, 63)));
+    TEST_ASSERT_TRUE(sweepIsLit(Color(0, 64, 0)));
+
+    TEST_ASSERT_EQUAL_INT(0, ringOf(sweepLitColor(palRings, 0)));
+    TEST_ASSERT_EQUAL_INT(1, ringOf(sweepLitColor(palRings, 1)));
+    TEST_ASSERT_EQUAL_INT(2, ringOf(sweepLitColor(palRings, 2)));
+    TEST_ASSERT_EQUAL_INT(0, ringOf(sweepLitColor(palRings, 3))); // round and round
+    TEST_ASSERT_EQUAL_INT(1, ringOf(sweepLitColor(palRings, 301)));
+    TEST_ASSERT_TRUE(sameColor(Color(0xFF0000), sweepLitColor(palRings, 0))); // as it is in the palette
+
+    // "fire": the black and the darkest red are no rings
+    TEST_ASSERT_TRUE(sameColor(Color(0x880000), sweepLitColor(palFire, 0)));
+    TEST_ASSERT_TRUE(sameColor(Color(0xFFCC00), sweepLitColor(palFire, 3)));
+    TEST_ASSERT_TRUE(sameColor(Color(0x880000), sweepLitColor(palFire, 4)));
+
+    // a palette without a colour for a ring
+    Color darkColors[] = { 0x000000, 0x200020 };
+    Palette dark = { 2, darkColors };
+    TEST_ASSERT_TRUE(sameColor(Color(), sweepLitColor(dark, 0)));
+    TEST_ASSERT_TRUE(sameColor(Color(), sweepLitColor(dark, 7)));
+}
+
+void test_sweep_lit_color_never_gives_two_rings_of_one_colour() {
+    Color w = 0xE0E0E0, r = 0xF00000, y = 0xFFE700, p = 0xFF00C1;
+    // white, red, white: the last white is the first one again
+    Color wrw[] = { w, r, w };
+    Palette blr = { 3, wrw };
+    for (uint32_t n = 0; n < 6; n++) TEST_ASSERT_TRUE(sameColor(n % 2 ? r : w, sweepLitColor(blr, n)));
+    // a colour twice in a row, a dark colour between two of one colour
+    Color twice[] = { y, p, p, 0x000000, p, w };
+    Palette ny = { 6, twice };
+    TEST_ASSERT_TRUE(sameColor(y, sweepLitColor(ny, 0)));
+    TEST_ASSERT_TRUE(sameColor(p, sweepLitColor(ny, 1)));
+    TEST_ASSERT_TRUE(sameColor(w, sweepLitColor(ny, 2)));
+    TEST_ASSERT_TRUE(sameColor(y, sweepLitColor(ny, 3)));
+    // two colours that differ in blue only are two colours
+    Color blues[] = { 0x4000FF, 0x400000 };
+    Palette pb = { 2, blues };
+    TEST_ASSERT_TRUE(sameColor(Color(0x4000FF), sweepLitColor(pb, 0)));
+    TEST_ASSERT_TRUE(sameColor(Color(0x400000), sweepLitColor(pb, 1)));
+    // a palette of one colour, however many times, is that colour
+    Color one[] = { w, w, w };
+    Palette same = { 3, one };
+    TEST_ASSERT_TRUE(sameColor(w, sweepLitColor(same, 0)));
+    TEST_ASSERT_TRUE(sameColor(w, sweepLitColor(same, 5)));
+}
+
+void test_sweep_rise_rings_climb_and_keep_their_colour() {
+    // 256 LEDs evenly over the height, three periods of rings: a LED that is lit keeps one colour while a
+    // ring passes it, and, with one ring, the brightest LED is higher 8 frames later
+    for (int rings = 1; rings <= SWEEP_RISE_MAX_RINGS; rings++) {
+        const int n = 256;
+        int field[n];
+        int last[n];
+        for (int i = 0; i < n; i++) {
+            field[i] = i * 256 * rings;
+            last[i] = -1;
+        }
+        int peakBefore[8];
+        uint16_t phase = 0;
+        uint32_t ring = 0;
+        for (int frame = 0; frame < 3 * 128; frame++) {
+            Color out[n];
+            sweepRise(field, n, rings, phase, ring, palRings, out);
+            int peak = -1, best = -1;
+            for (int i = 0; i < n; i++) {
+                int now = ringOf(out[i]);
+                TEST_ASSERT_TRUE(now != 99);
+                if (now >= 0 && last[i] >= 0) TEST_ASSERT_EQUAL_INT(last[i], now);
+                last[i] = now;
+                int light = out[i].r + out[i].g + out[i].b;
+                if (light > best) {
+                    best = light;
+                    peak = i;
+                }
+            }
+            if (rings == 1) {
+                // away from the top, where the ring leaves, and from the bottom, where the next one enters
+                int before = frame >= 8 ? peakBefore[frame % 8] : -1;
+                if (before > 20 && before < 230 && peak > 20 && peak < 250) TEST_ASSERT_TRUE(peak > before);
+                peakBefore[frame % 8] = peak;
+            }
+            uint32_t next = (uint32_t)phase + 512u * (uint32_t)rings;
+            ring += next >> 16;
+            phase = (uint16_t)next;
+        }
+    }
+}
+
+void test_sweep_rise_ring_is_brightest_in_its_middle() {
+    // 256 LEDs spread evenly over one period. At the phase 0 a ring is about to enter at the bottom, and the
+    // one before it is the upper half of the period: the LEDs 128..256, its middle is the LED 192
+    const int n = 256;
+    int field[n];
+    for (int i = 0; i < n; i++) field[i] = i * 256;
+    Color whiteColors[] = { 0xFFFFFF };
+    Palette white = { 1, whiteColors };
+    Color out[n];
+    sweepRise(field, n, 1, 0, 0, white, out);
+
+    int lit = 0;
+    for (int i = 0; i < n; i++) {
+        TEST_ASSERT_EQUAL_UINT8(out[i].r, out[i].g);
+        TEST_ASSERT_EQUAL_UINT8(out[i].r, out[i].b);
+        if (out[i].r > 0) lit++;
+    }
+    for (int i = 0; i <= 128; i++) TEST_ASSERT_EQUAL_UINT8(0, out[i].r); // the dark half, and the edge of the ring
+    TEST_ASSERT_TRUE(out[129].r > 0);
+    for (int i = 129; i < 192; i++) TEST_ASSERT_TRUE(out[i].r <= out[i + 1].r);
+    TEST_ASSERT_EQUAL_UINT8(255, out[192].r); // the colour of the palette as it is
+    for (int i = 192; i < n - 1; i++) TEST_ASSERT_TRUE(out[i].r >= out[i + 1].r);
+    // a parabola, not a line: half way from the middle to the edge three quarters of the colour are there
+    TEST_ASSERT_INT_WITHIN(1, 191, out[160].r);
+    TEST_ASSERT_INT_WITHIN(1, 191, out[224].r);
+    // half of the garland is lit
+    TEST_ASSERT_EQUAL_INT(127, lit);
+}
+
+void test_sweep_rise_every_ring_keeps_its_color_all_the_way_up() {
+    for (int rings = 1; rings <= SWEEP_RISE_MAX_RINGS; rings++) {
+        // the lowest LED of a garland and the highest one
+        const int field[] = { 0, 65535 * rings };
+        const int step = 512 * rings;
+        uint16_t phase = 0;
+        uint32_t ring = 0;
+        int seen[2][32];
+        int count[2] = { 0, 0 };
+        int last[2] = { -1, -1 };
+        for (int frame = 0; frame < 12 * 128; frame++) {
+            Color out[2];
+            sweepRise(field, 2, rings, phase, ring, palRings, out);
+            for (int k = 0; k < 2; k++) {
+                int now = ringOf(out[k]);
+                TEST_ASSERT_TRUE(now != 99);
+                if (now >= 0) {
+                    if (last[k] < 0) {
+                        if (count[k] < 32) seen[k][count[k]] = now; // a ring has reached the LED...
+                        count[k]++;
+                    } else {
+                        TEST_ASSERT_EQUAL_INT(last[k], now);        // ...and is of one colour while it passes
+                    }
+                }
+                last[k] = now;
+            }
+            uint32_t next = (uint32_t)phase + (uint32_t)step;
+            ring += next >> 16;
+            phase = (uint16_t)next;
+        }
+        TEST_ASSERT_TRUE(count[0] >= 10 && count[0] <= 32);
+        TEST_ASSERT_TRUE(count[1] >= 10 && count[1] <= 32);
+        for (int j = 0; j + rings < 10; j++) {
+            // the rings come in the order of the palette, what cannot be a ring skipped...
+            TEST_ASSERT_EQUAL_INT((seen[0][j] + 1) % 3, seen[0][j + 1]);
+            // ...and the ring that has passed the lowest LED reaches the highest one `rings` rings later
+            TEST_ASSERT_EQUAL_INT(seen[0][j], seen[1][j + rings]);
+        }
+    }
+}
+
+void test_sweep_rise_takes_a_new_palette_in_its_stride() {
+    // the palette may be replaced under the running effect: by a longer one, a shorter one, one without a
+    // colour for a ring
+    const int n = 64;
+    int field[n];
+    for (int i = 0; i < n; i++) field[i] = i * (2 * 65535 / (n - 1));
+    Color darkColors[] = { 0x000000, 0x200020 };
+    Palette dark = { 2, darkColors };
+    Palette* order[] = { &palStripes, &palTwo, &dark, &palRings };
+    uint16_t phase = 0;
+    uint32_t ring = 0;
+    Color out[n];
+    for (int frame = 0; frame < 4 * 300; frame++) {
+        Palette* p = order[frame / 300];
+        sweepRise(field, n, 2, phase, ring, *p, out);
+        int lit = 0;
+        for (int i = 0; i < n; i++) {
+            if (out[i].r != 0 || out[i].g != 0 || out[i].b != 0) lit++;
+        }
+        if (p == &dark) {
+            TEST_ASSERT_EQUAL_INT(0, lit);
+        } else {
+            TEST_ASSERT_TRUE(lit > n / 3 && lit <= n / 2);
+        }
+        uint32_t next = (uint32_t)phase + 1024u;
+        ring += next >> 16;
+        phase = (uint16_t)next;
+    }
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     RUN_TEST(test_color_from_code);
@@ -1164,6 +2064,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_palette_endpoints);
     RUN_TEST(test_palette_middle_is_second_color);
     RUN_TEST(test_palette_cycle_wraps_to_first_color);
+    RUN_TEST(test_palette_cycle16_is_the_float_cycle_bit_for_bit);
+    RUN_TEST(test_palette_cycle16_wraps_without_a_step);
     RUN_TEST(test_palette_step_stays_within_the_palette);
     RUN_TEST(test_palette_different_color_differs);
     RUN_TEST(test_enabled_count_counts_zero_bits);
@@ -1172,6 +2074,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_pick_skips_disabled_and_current);
     RUN_TEST(test_pick_returns_minus_one_without_candidates);
     RUN_TEST(test_pick_never_returns_start_animation);
+    RUN_TEST(test_has_enabled_other_is_whether_pick_finds_one);
+    RUN_TEST(test_cycling_mask_skips_what_cannot_play);
+    RUN_TEST(test_cycling_mask_leaves_the_stand_in_when_nothing_can_play);
     RUN_TEST(test_parse_time_of_day_valid);
     RUN_TEST(test_parse_time_of_day_invalid);
     RUN_TEST(test_format_time_of_day);
@@ -1215,5 +2120,27 @@ int main(int argc, char **argv) {
     RUN_TEST(test_geo_load_needs_two_leds_apart);
     RUN_TEST(test_geo_load_reports_a_failed_read);
     RUN_TEST(test_geo_load_is_the_same_through_any_buffer);
+    RUN_TEST(test_sweep_rings_field_follows_the_height);
+    RUN_TEST(test_sweep_wave_field_follows_x);
+    RUN_TEST(test_sweep_spin_field_goes_round_without_a_seam);
+    RUN_TEST(test_sweep_garland_without_an_extent_changes_as_one);
+    RUN_TEST(test_sweep_spin_on_a_wall_turns_in_its_plane);
+    RUN_TEST(test_sweep_spin_on_a_line_goes_along_it);
+    RUN_TEST(test_sweep_spin_on_a_turned_wall_turns_in_its_plane);
+    RUN_TEST(test_sweep_spin_on_a_slanted_or_sagging_line_goes_along_it);
+    RUN_TEST(test_sweep_spin_on_a_long_wall_turns_round_its_middle);
+    RUN_TEST(test_sweep_extents_at_the_noise_of_the_map);
+    RUN_TEST(test_sweep_spread_finds_the_main_direction);
+    RUN_TEST(test_sweep_spin_tells_a_leaning_line_from_a_slim_tree);
+    RUN_TEST(test_sweep_palette_moves_towards_the_greater_places);
+    RUN_TEST(test_sweep_turns_of_the_wire_choose_the_rings);
+    RUN_TEST(test_sweep_turns_are_the_steps_of_the_azimuth_summed);
+    RUN_TEST(test_sweep_rise_field_has_the_rings_over_the_height);
+    RUN_TEST(test_sweep_lit_color_skips_what_would_not_be_seen);
+    RUN_TEST(test_sweep_lit_color_never_gives_two_rings_of_one_colour);
+    RUN_TEST(test_sweep_rise_rings_climb_and_keep_their_colour);
+    RUN_TEST(test_sweep_rise_ring_is_brightest_in_its_middle);
+    RUN_TEST(test_sweep_rise_every_ring_keeps_its_color_all_the_way_up);
+    RUN_TEST(test_sweep_rise_takes_a_new_palette_in_its_stride);
     return UNITY_END();
 }

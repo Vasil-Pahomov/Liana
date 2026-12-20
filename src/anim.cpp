@@ -62,11 +62,11 @@ void Anim::begin()
 {
     if (initialized) return;
 
-    // the registry must provide every regular effect id, otherwise cycling would select nothing
-    for (int id = 0; id < ANIM_COUNT; id++) {
-        if (findEffect(id) == nullptr) {
-            Serial.printf("Effect %d is missing in the registry\n", id);
-        }
+    // A regular effect id may have no effect in this build, and the player skips what cannot play. The one
+    // it falls back on must be there and need no LED map, or there would be nothing left to play.
+    const EffectInfo* standIn = findEffect(NIGHT_ANIMATION_INDEX);
+    if (standIn == nullptr || standIn->needsMap) {
+        Serial.println(F("NIGHT_ANIMATION_INDEX must be an effect that needs no LED map"));
     }
 
     outBrightness = settings.brightness;

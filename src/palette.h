@@ -48,6 +48,24 @@ struct Palette
     }
 
     /**
+     * The same as getPalColorCycle() in whole numbers, for the effects that ask for a color of every LED
+     * in every frame: i is 0..65535 for one turn through the palette, 65536 being 0 again.
+     * It gives the colors of getPalColorCycle(i / 65536.0f), bit for bit.
+     */
+    Color getPalColorCycle16(uint16_t i)
+    {
+        // the number of the color in the high 16 bits, the way from it to the next one in the low 16
+        uint32_t s = (uint32_t)i*(uint32_t)numColors;
+        uint32_t i0 = s >> 16;
+        uint32_t i1 = i0+1 < (uint32_t)numColors ? i0+1 : 0; // no division: an ESP8266 has no divider
+        uint32_t t = s & 0xFFFF;
+        uint32_t u = 65536 - t;
+        const Color& a = colors[i0];
+        const Color& b = colors[i1];
+        return Color((uint8_t)((a.r*u + b.r*t) >> 16), (uint8_t)((a.g*u + b.g*t) >> 16), (uint8_t)((a.b*u + b.b*t) >> 16));
+    }
+
+    /**
      * Finds random color from the palette that is visually different from given color
      */
     Color getDifferentColor(Color c) {

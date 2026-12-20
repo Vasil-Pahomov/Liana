@@ -40,12 +40,42 @@ bool Player::available(int animId) const
     return info != nullptr && (!info->needsMap || anim.mapped());
 }
 
-// The night effect and the effects of the cycling mask are taken as they are, here and wherever else the
-// player picks an effect by itself: none of them may need the map, see EffectInfo::needsMap.
+// ---- What the player picks by itself: random cycling, the night effect, what replaces an effect that cannot
+// play. Any regular effect may need the LED map (EffectInfo::needsMap) or be left out of the build
+// (SUPPORT_MAP_EFFECTS), so none of them is taken unchecked. NIGHT_ANIMATION_INDEX is the one that can always
+// play: it stands in when nothing else is left. ----
+
+// settings.disabledAnims and the masks of cycling.h hold 16 effects
+static_assert(ANIM_COUNT <= 16, "the masks of the effects are 16 bits wide");
+
+uint16_t Player::unavailableMask() const
+{
+    uint16_t mask = 0;
+    for (int id = 1; id < ANIM_COUNT; id++) {
+        if (!available(id)) mask |= (uint16_t)(1u << id);
+    }
+    return mask;
+}
+
+uint16_t Player::cycleMask() const
+{
+    return cyclingMask(settings.disabledAnims, unavailableMask(), ANIM_COUNT, 1, ANIM_COUNT, NIGHT_ANIMATION_INDEX);
+}
+
+int Player::pickAnim(int exclude) const
+{
+    return pickRandomEnabled(cycleMask(), ANIM_COUNT, 1, ANIM_COUNT, exclude, arduinoRandom);
+}
+
+int Player::nightAnim() const
+{
+    return available(settings.nightAnim) ? settings.nightAnim : NIGHT_ANIMATION_INDEX;
+}
+
 int Player::fallbackAnim() const
 {
-    if (nightActive) return settings.nightAnim;
-    int next = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, -1, arduinoRandom);
+    if (nightActive) return nightAnim();
+    int next = pickAnim(-1);
     return next >= 0 ? next : ANIMATION_START_INDEX;
 }
 
@@ -54,20 +84,32 @@ void Player::syncGeometry()
     unsigned version = ledmapVersion();
     if (version == geoVersion) return;
     geoVersion = version;
+    int nightWas = nightAnim(); // by the positions the engine has had until now
     anim.reloadGeometry();
 
-    // The positions have changed under the running effects. Only an effect that draws by them is touched:
-    // it has to start over on the new map, or cannot go on without one. Never the mapping mode, whose stub
-    // needs no map: selecting it anew would turn the strip dark in the middle of a pattern.
-    const EffectInfo* info = findEffect(animInd);
-    if (info != nullptr && info->needsMap) {
-        if (!anim.mapped()) {
-            animInd = fallbackAnim();
+    if (mapping()) {
+        // The stub of the mode needs no map, and selecting it anew would turn the strip dark in the middle of
+        // a pattern. Only what the mode returns to is kept true: the night effect, if that was playing before
+        // the mode, is the one the night has on the new positions. Anything else is looked at by mapEnd().
+        if (mapPrevNight && mapPrevAnim == nightWas) mapPrevAnim = nightAnim();
+    } else {
+        // The positions have changed under the running effects. An effect that draws by them has to start
+        // over on the new map, or cannot go on without one. The night effect follows the map as well: one
+        // that needs it plays as soon as it can, and until then NIGHT_ANIMATION_INDEX stands in for it.
+        const EffectInfo* info = findEffect(animInd);
+        bool byMap = info != nullptr && info->needsMap;
+        int next = animInd;
+        if (nightActive && animInd == nightWas) next = nightAnim();
+        else if (byMap && !anim.mapped()) next = fallbackAnim();
+        if (next != animInd) {
+            animInd = next;
             deadline = millis() + settings.cycleMs();
+            anim.select(animInd, paletteInd);
+        } else if (byMap) {
+            anim.select(animInd, paletteInd);
         }
-        anim.select(animInd, paletteInd);
         // no crossfade: what is replaced was set up on the old positions and would fade out on the new ones
-        anim.cutTransition();
+        if (byMap) anim.cutTransition();
     }
     notify();
 }
@@ -168,8 +210,8 @@ void Player::setPalette(int palInd)
         notify();
         return;
     }
-    deadline = millis() + settings.cycleMs();
-    apply();
+    // as a selection of the current effect with the new palette: the start animation keeps its own duration
+    start(animInd, paletteInd);
 }
 
 const char* Player::mapBegin()
@@ -207,17 +249,19 @@ void Player::mapEnd(const char* reason)
     // flag and the brightness during the mode, and the remembered effect would undo the switch of the effect.
     // A night that has begun brings the night effect; one that has ended takes the night effect away, as
     // setNight() does. The strip that was off stays off either way.
+    // The map is usually stored during the mode and may have been removed in it: what can play is found out
+    // before the effect is chosen (and mapPrevAnim follows the night effect, see syncGeometry()).
+    syncGeometry();
     int next = mapPrevAnim;
     if (next != ANIMATION_OFF_INDEX && nightActive != mapPrevNight) {
         if (nightActive) {
-            next = settings.nightAnim;
-        } else if (next == settings.nightAnim) {
-            int other = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, next, arduinoRandom);
+            next = nightAnim();
+        } else if (next == nightAnim()) {
+            int other = pickAnim(next);
             if (other >= 0) next = other;
         }
     }
-    // the map may have been removed during the mode, and what was playing before it may have needed it
-    syncGeometry();
+    // what was playing before the mode may have needed a map that is not there any more
     if (!available(next)) next = fallbackAnim();
 
     lastMapEnd = reason; // before start() notifies, the handler reads it
@@ -257,7 +301,20 @@ Player::ApplyResult Player::applySettings(const Settings& before)
     // The mapping mode does not survive a save of the strip settings: the number of LEDs and the brightness
     // (the highest level) it told its owner at the start may be different now. Ended first, so that what was
     // playing before it is what starts on the new strip, and the engine is never reallocated in the mode.
+    // It ends by the night effect it ran with: the night logic of mapEnd() compares what was playing with that
+    // one, and a new night effect of this form would make it miss a night effect that was playing, or put
+    // up a stand-in by the old positions. The new night effect replaces the old one below, as it does
+    // outside the mode; a night that has begun in the mode so starts the old night effect for a moment, as
+    // a night that has lasted through the mode always did. The change handler runs inside the swap, with
+    // the old value in the setting: nothing it calls reads the setting (the state has no night effect).
+    int nightNew = settings.nightAnim;
+    settings.nightAnim = before.nightAnim;
     mapEnd("settings");
+    settings.nightAnim = nightNew;
+
+    // The night effect as it was: of the old settings, by what could play until now. Taken before the strip
+    // is reallocated below, which may bring the stored LED map into use or out of it.
+    int nightWas = available(before.nightAnim) ? before.nightAnim : NIGHT_ANIMATION_INDEX;
 
     // new buffers and a new strip driver, the current effect starts over on them;
     // an engine that failed to start is retried with whatever the form sent
@@ -296,13 +353,13 @@ Player::ApplyResult Player::applySettings(const Settings& before)
 
     bool timed = animInd != ANIMATION_START_INDEX && animInd != ANIMATION_OFF_INDEX && animInd != ANIMATION_OTA_INDEX;
     // skipped when setNight() above has already changed the effect, so that it changes once
-    if (wasNight && animBefore == before.nightAnim && animInd == animBefore && settings.nightAnim != before.nightAnim) {
+    if (wasNight && animBefore == nightWas && animInd == animBefore && nightAnim() != nightWas) {
         // the previous night effect is playing: the new one replaces it while the night goes on, a random
         // effect if the night has just ended (setNight(false) only leaves the current night effect).
         // An effect chosen by hand at night is left alone, pickNext() returns to the night effect after it.
-        int next = nightActive
-            ? settings.nightAnim
-            : pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
+        // "New" is by what plays: the setting itself, or a strip of another length that has brought the
+        // stored LED map into use or out of it for a night effect that needs the map.
+        int next = nightActive ? nightAnim() : pickAnim(animInd);
         if (next >= 0 && next != animInd) {
             animInd = next;
             deadline = millis() + settings.cycleMs();
@@ -321,9 +378,14 @@ Player::ApplyResult Player::applySettings(const Settings& before)
 void Player::setAnimEnabled(int id, bool enabled)
 {
     if (id < 0 || id >= ANIM_COUNT) return;
-    // the start animation does not count: cycling needs one more enabled effect besides it
-    int minEnabled = (settings.isAnimEnabled(ANIMATION_START_INDEX) && id != ANIMATION_START_INDEX) ? 2 : 1;
-    if (!enabled && settings.enabledAnimsCount() <= minEnabled) return;
+    // nothing to change, nothing to write to the flash
+    if (isEnabled(settings.disabledAnims, id, ANIM_COUNT) == enabled) return;
+    if (!enabled) {
+        // Refused when cycling would be left without an effect that is enabled and can play now. The start
+        // animation is not cycled and does not count, nor does an effect that waits for the LED map.
+        uint16_t after = withEnabled(settings.disabledAnims, id, ANIM_COUNT, false);
+        if (!hasEnabledOther((uint16_t)(after | unavailableMask()), ANIM_COUNT, 1, ANIM_COUNT, -1)) return;
+    }
     settings.setAnimEnabled(id, enabled);
     settings.save();
     notify();
@@ -369,9 +431,9 @@ void Player::setNight(bool night)
     if (animInd > ANIMATION_START_INDEX && animInd < ANIM_COUNT) {
         int next = -1;
         if (night) {
-            next = settings.nightAnim;
-        } else if (animInd == settings.nightAnim) {
-            next = pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
+            next = nightAnim();
+        } else if (animInd == nightAnim()) {
+            next = pickAnim(animInd);
         }
         if (next >= 0 && next != animInd) {
             animInd = next;
@@ -390,6 +452,11 @@ void Player::tick()
         notify();
     }
 
+    // The LED map has been stored or removed over HTTP since the engine read it; also in the mapping mode
+    // and while the strip is off, so that the state the clients see is true. Before everything below that
+    // picks an effect: what can play is known by then.
+    syncGeometry();
+
     // checked every second rather than at each change, so that the night starts and ends on time
     // whatever the cycling interval is. Also while the strip is off or being updated: setNight() then
     // changes only the flag and the brightness, which keeps a brightness set by MQTT meanwhile on the
@@ -398,10 +465,6 @@ void Player::tick()
         lastNightCheckMs = millis();
         nightModeUpdate();
     }
-
-    // the LED map has been stored or removed over HTTP since the engine read it; also in the mapping mode
-    // and while the strip is off, so that the state the clients see is true
-    syncGeometry();
 
     // The mapping mode ends by its watchdog only, never by cycling. Checked before everything below that
     // returns early or picks an effect: the strip that was off before the mode must return to off.
@@ -418,19 +481,22 @@ void Player::tick()
     pickNext();
 }
 
-// Either the effect or the palette changes, never both at once. Disabled items are skipped;
-// the start animation (0) never comes up by itself. At night the night effect stays and only the palette changes.
+// Either the effect or the palette changes, never both at once. Disabled items are skipped, and so are the
+// effects that cannot play (see cycleMask()); the start animation (0) never comes up by itself, and
+// NIGHT_ANIMATION_INDEX comes up although it is excluded only when nothing else can play.
+// At night the night effect stays and only the palette changes.
 void Player::pickNext()
 {
-    int enabledAnims = settings.enabledAnimsCount();
-    bool changeAnim = !settings.isAnimEnabled(animInd)
-        || (settings.isAnimEnabled(ANIMATION_START_INDEX) ? enabledAnims > 2 : enabledAnims > 1);
+    // whenever cycling has another effect to offer: the start animation and an effect that cycling would not
+    // pick (one excluded from cycling and chosen by hand, the stand-in once the effects it stood in for can
+    // play again) give way even to a single one
+    bool changeAnim = hasEnabledOther(cycleMask(), ANIM_COUNT, 1, ANIM_COUNT, animInd);
     bool changePal = (animInd != ANIMATION_START_INDEX)
         && (!settings.isPalEnabled(paletteInd) || settings.enabledPalsCount() > 1);
 
     if (nightActive) {
         // back to the night effect after the start animation or an effect chosen by hand
-        changeAnim = (animInd != settings.nightAnim);
+        changeAnim = (animInd != nightAnim());
         if (changeAnim) changePal = false;
     } else if (animInd >= ANIM_COUNT) {
         // an interactive effect (magic, solid color) is here only while its web page keeps postponing this
@@ -439,7 +505,10 @@ void Player::pickNext()
         changeAnim = true;
         changePal = false;
     } else if (changeAnim && changePal) {
-        if (rngb() & 0x01) {
+        if ((cycleMask() >> animInd) & 1) {
+            // an effect that cycling would not pick never stays by the coin: it would keep it one more interval
+            changePal = false;
+        } else if (rngb() & 0x01) {
             changeAnim = false;
         } else {
             changePal = false;
@@ -447,9 +516,7 @@ void Player::pickNext()
     }
 
     if (changeAnim) {
-        int next = nightActive
-            ? settings.nightAnim
-            : pickRandomEnabled(settings.disabledAnims, ANIM_COUNT, 1, ANIM_COUNT, animInd, arduinoRandom);
+        int next = nightActive ? nightAnim() : pickAnim(animInd);
         if (next >= 0) {
             Serial.print(F("anim->"));
             animInd = next;

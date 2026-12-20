@@ -35,7 +35,7 @@
 Под "Магией" находится второй интерактивный эффект - "Сплошной цвет": вся гирлянда светит одним цветом. Пока он выбран, на странице показан цветовой круг (оттенок по кругу, от белого в центре к насыщенному цвету по краю) и два переключателя: "Мерцание" (лёгкое "плавание" яркости отдельных светодиодов) и "Вспышки" (случайные белые вспышки) - то же самое, что в "Статике". Цвет меняется плавно. Яркость задаётся на странице "Лента". Цвет и переключатели запоминаются до перезагрузки модуля.
 Оба интерактивных эффекта работают, пока открыта страница: выйти из них можно, выбрав любой другой эффект, а если страница закрыта (или связь с ней пропала), по истечении интервала смены модуль сам вернётся к случайному перебору.
 
-Ночной режим: в заданное время (по умолчанию с 21:00 до 6:00, с точностью до минуты) играет один выбранный эффект (по умолчанию "Звёзды") с пониженной яркостью. Включается и настраивается на странице "Лента"; время берётся по NTP, часовой пояс задаётся флагом `TIMEZONE_POSIX` при сборке.
+Ночной режим: в заданное время (по умолчанию с 21:00 до 6:00, с точностью до минуты) играет один выбранный эффект (по умолчанию "Звёзды") с пониженной яркостью. Если выбран эффект, рисующий по 3D-карте гирлянды (в списке помечен "по карте"), а модуль карту не использует (например, её нет или она снята для ленты другой длины), ночью вместо него играют "Звёзды". Включается и настраивается на странице "Лента"; время берётся по NTP, часовой пояс задаётся флагом `TIMEZONE_POSIX` при сборке.
 
 Список эффектов и палитр прошивка отдаёт по адресу `GET /api/catalog`, текущее состояние - `GET /api/state`. Web-интерфейс строит кнопки из этого каталога и общается с модулем по WebSocket (порт 81) JSON-сообщениями, описание в `src/websocket.cpp`.
 
@@ -47,11 +47,17 @@
 Что для этого умеет прошивка:
 1. Режим картографирования. Приложение включает его по WebSocket (порт 81) командой `{"cmd":"map","op":"begin"}` и дальше само задаёт, какие светодиоды горят (`frame`), продлевает режим (`hold`) и выключает его (`end`); все команды и ответы перечислены в `docs/mapping.md` и в `src/websocket.cpp`. Пока режим включён, эффекты не играют, а на главной странице висит сообщение "Идёт съёмка карты гирлянды". Режим заканчивается по команде приложения, через 15 секунд его молчания, при разрыве связи с ним, а также как только кто-то выберет эффект или выключит гирлянду (страница, MQTT, кнопка), запустит OTA или сохранит настройки на странице "Лента". После этого возвращается то, что играло до съёмки.
 1. Светодиоды в этом режиме горят белым без гамма-коррекции, каждый не ярче яркости, заданной на странице "Лента" (при яркости 0 режим не включается). Суммарный ток прошивка не ограничивает - это делает приложение, а картинки "горят все" и "горит половина" для блока питания тяжелее обычных эффектов.
-1. Хранение карты: `GET /api/ledmap` отдаёт файл карты, `POST /api/ledmap` принимает его (`multipart/form-data`, поле `map`), `DELETE /api/ledmap` удаляет. `GET /api/info` сообщает имя модуля, число светодиодов, яркость, порт WebSocket, есть ли карта и на сколько светодиодов хватит места. Карта лежит в файловой системе LittleFS (`/ledmap.bin`), поэтому загрузка образа файловой системы ("Upload Filesystem Image", `deploy.bat`) её стирает; приложение хранит свою копию. На ESP-01S (файловая система 64 КБ) места под карту нет: приложение работает, но карту в модуль не кладёт.
+1. Хранение карты: `GET /api/ledmap` отдаёт файл карты, `POST /api/ledmap` принимает его (`multipart/form-data`, поле `map`), `DELETE /api/ledmap` удаляет. `GET /api/info` сообщает имя модуля, число светодиодов, яркость, порт WebSocket, есть ли карта и на сколько светодиодов хватит места. Карта лежит в файловой системе LittleFS (`/ledmap.bin`), поэтому загрузка образа файловой системы ("Upload Filesystem Image", `deploy.bat`) её стирает; приложение хранит свою копию, и после такой загрузки карту надо положить в модуль заново - иначе эффекты по карте выпадут из перебора. На ESP-01S (файловая система 64 КБ) места под карту нет: приложение работает, но карту в модуль не кладёт, а эффектов по карте в прошивке для ESP-01S нет вовсе.
 1. Обнаружение: модуль объявляет mDNS-службу `_liana._tcp` (порт 80, TXT-записи `ws=81` и `api=1`), по ней приложение находит модули в сети. В режиме точки доступа адрес модуля - `192.168.4.1`.
 1. Положения светодиодов для эффектов: прошивка читает карту (если она того же числа светодиодов, что и лента) и отдаёт эффектам по 4 байта на светодиод - `x`, `y`, `z` и азимут вокруг оси. Используется ли карта, сообщают `mapUsable` в состоянии и `map.usable` в `GET /api/info`. Подробности - в разделе 9 `docs/mapping.md`.
 
-Карту пока используют два эффекта: "Статика" берёт из неё высоту светодиодов, а "Проверка карты" показывает карту на самой гирлянде - красная полоса идёт слева направо, зелёная от зрителя вглубь, синяя снизу вверх, затем белый луч обходит гирлянду. Эффект доступен, только когда карта есть; по нему сразу видно неточную, зеркальную или повёрнутую карту. Остальных объёмных эффектов пока нет.
+По карте рисуют четыре эффекта (номера 10-13):
+1. "Кольца" - палитра горизонтальными полосами по высоте гирлянды, полосы идут вверх или вниз.
+1. "Волна" - палитра вертикальными полосами, полосы идут вправо или влево.
+1. "Вращение" - палитра вращается вокруг гирлянды, прямыми полосами или спиралью; на стене - в её плоскости, на линии идёт вдоль неё.
+1. "Подъём" - по тёмной гирлянде снизу вверх пробегают кольца цветов палитры.
+
+Эти эффекты доступны, только пока модуль использует карту: без неё их кнопки на странице серые, случайный перебор их пропускает, а команда выбора ничего не меняет. С картой они участвуют в переборе наравне с остальными (после обновления прошивки - сразу; исключить эффект можно долгим нажатием). Если в переборе оставлены только эффекты по карте, а карта не используется, играют "Звёзды". Ещё карту используют "Статика" (берёт из неё высоту светодиодов) и "Проверка карты", которая показывает карту на самой гирлянде - красная полоса идёт слева направо, зелёная от зрителя вглубь, синяя снизу вверх, затем белый луч обходит гирлянду; по ней сразу видно неточную, зеркальную или повёрнутую карту. Подробности - в разделах 9.2-9.4 `docs/mapping.md`.
 
 ## Управление по MQTT
 Соединение с брокером MQTT настраивается через web-интерфейс. Liana работает только как клиент MQTT.
@@ -60,7 +66,7 @@
 1. **on** - включить
 1. **off** - выключить
 1. **palette={номер палитры}** - выбрать палитру, номера начинаются с 0
-1. **animation={номер эффекта}** - выбрать анимацию, номера начинаются с 0
+1. **animation={номер эффекта}** - выбрать анимацию, номера начинаются с 0. Эффекты 10-13 рисуют по 3D-карте гирлянды: пока модуль карту не использует, команда с таким номером ничего не меняет
 1. **duration={секунды}** - устанавливает длительность текущего эффекта; после истечения времени возобновляется случайный перебор
 1. **brightness={яркость}** - устанавливается яркость (0..255)
 1. **brightness up** - увеличивает яркость 
@@ -102,7 +108,7 @@ IMPORTANT NOTE: the Magic animation is hidden when browser restricts access to m
 Below 'Magic' there is the second interactive animation, 'Solid color': the whole strip has one color. While it is selected, the page shows a color wheel (hue around, from white in the center to the saturated color at the rim) and two switches: 'Flicker' (the brightness of individual LEDs gently floats) and 'Sparks' (random white sparks), both the same as in the 'Static' animation. The color changes with a crossfade. The brightness is the one set on the "Strip" settings page. The color and the switches are remembered until the unit restarts.
 Both interactive animations work while the page is open: you leave them by selecting any other animation, and if the page is closed (or the connection is lost), the unit returns to random cycling by itself once the cycling interval elapses.
 
-Night mode: during the configured time (21:00 to 6:00 by default, to the minute) a single selected effect ("Stars" by default) plays with reduced brightness. It is enabled and configured on the "Strip" settings page; the time comes from NTP, the time zone is the `TIMEZONE_POSIX` build flag.
+Night mode: during the configured time (21:00 to 6:00 by default, to the minute) a single selected effect ("Stars" by default) plays with reduced brightness. If the selected effect draws by the 3D map of the garland (marked "по карте" in the list) and the unit does not use a map (for instance there is none, or it was made for a strip of another length), "Stars" play at night instead. It is enabled and configured on the "Strip" settings page; the time comes from NTP, the time zone is the `TIMEZONE_POSIX` build flag.
 
 The firmware lists its effects and palettes at `GET /api/catalog` and the current state at `GET /api/state`. The web interface builds its buttons from the catalog and talks to the unit over WebSocket (port 81) with JSON messages described in `src/websocket.cpp`.
 
@@ -114,11 +120,17 @@ IMPORTANT NOTE: none of this has been tested on hardware - neither this part of 
 What the firmware does for it:
 1. Mapping mode. The app enters it over WebSocket (port 81) with `{"cmd":"map","op":"begin"}`, then tells which LEDs are lit (`frame`), keeps the mode alive (`hold`) and leaves it (`end`); all commands and replies are listed in `docs/mapping.md` and in `src/websocket.cpp`. While the mode is on, no animation plays and the main web page shows a banner saying the garland is being mapped. The mode ends on the app's command, after 15 seconds of its silence, when the connection to it is lost, and also as soon as somebody selects an animation or switches the strip off (web page, MQTT, button), starts OTA or saves the "Strip" settings page. Whatever was playing before returns then.
 1. In this mode the LEDs are white without gamma correction, each one no brighter than the brightness set on the "Strip" settings page (with brightness 0 the mode does not start). The firmware does not limit the total current - the app does, and the "all on" and "half on" patterns are harder on a power supply than regular animations.
-1. Map storage: `GET /api/ledmap` returns the map file, `POST /api/ledmap` accepts it (`multipart/form-data`, field `map`), `DELETE /api/ledmap` removes it. `GET /api/info` tells the unit name, the number of LEDs, the brightness, the WebSocket port, whether a map is stored and how many LEDs there is room for. The map lives in the LittleFS file system (`/ledmap.bin`), so uploading the file system image ("Upload Filesystem Image", `deploy.bat`) erases it; the app keeps its own copy. ESP-01S (64 KB file system) has no room for a map: the app works, but does not store the map in the unit.
+1. Map storage: `GET /api/ledmap` returns the map file, `POST /api/ledmap` accepts it (`multipart/form-data`, field `map`), `DELETE /api/ledmap` removes it. `GET /api/info` tells the unit name, the number of LEDs, the brightness, the WebSocket port, whether a map is stored and how many LEDs there is room for. The map lives in the LittleFS file system (`/ledmap.bin`), so uploading the file system image ("Upload Filesystem Image", `deploy.bat`) erases it; the app keeps its own copy, and after such an upload the map has to be stored in the unit again - otherwise the animations that draw by the map drop out of cycling. ESP-01S (64 KB file system) has no room for a map: the app works, but does not store the map in the unit, and the firmware for ESP-01S has no map animations at all.
 1. Discovery: the unit announces the mDNS service `_liana._tcp` (port 80, TXT records `ws=81` and `api=1`), which is how the app finds units on the network. In access point mode the unit is at `192.168.4.1`.
 1. LED positions for the animations: the firmware reads the map (if it is of as many LEDs as the strip) and gives the animations 4 bytes per LED - `x`, `y`, `z` and the azimuth about the axis. Whether the map is in use is told by `mapUsable` of the state and `map.usable` of `GET /api/info`. See section 9 of `docs/mapping.md` for details.
 
-Two animations use the map so far: "Static" takes the height of the LEDs from it, and "Map test" shows the map on the garland itself - a red band goes from left to right, a green one from the viewer to the back, a blue one from the bottom to the top, then a white beam goes round the garland. It can be selected only while there is a map, and an inaccurate, mirrored or turned map shows at once. There are no other spatial animations yet.
+Four animations draw by the map (indices 10-13; the web interface shows their Russian titles):
+1. "Кольца" (rings) - the palette in horizontal bands by the height of the garland, the bands go up or down.
+1. "Волна" (wave) - the palette in upright bands that go to the right or to the left.
+1. "Вращение" (spin) - the palette turns round the garland, in straight bands or as a helix; on a wall it turns in the wall's plane, on a line it goes along it.
+1. "Подъём" (rise) - rings of the palette colors run up a dark garland.
+
+These animations are available only while the unit uses the map: without it their buttons on the page are grey, random cycling skips them and a command that selects one changes nothing. With the map they take part in cycling like the others (right after a firmware update, too; a long press excludes an animation). If only map animations are left in cycling and the map is not in use, "Stars" play. The map is also used by "Static" (it takes the height of the LEDs from it) and by "Map test", which shows the map on the garland itself - a red band goes from left to right, a green one from the viewer to the back, a blue one from the bottom to the top, then a white beam goes round the garland; an inaccurate, mirrored or turned map shows at once. See sections 9.2-9.4 of `docs/mapping.md` for details.
 
 ## MQTT operation
 MQTT broker connection is set up in web interface. Liana works as MQTT client only.
@@ -127,7 +139,7 @@ It's recommended to add a space or CR/LF chars to the end of parametrized comman
 1. **on** - turn on
 1. **off** - turn off
 1. **palette={palette index}** - set palette, index numbering starts from 0
-1. **animation={animation index}** - set animation, index numbering starts from 0
+1. **animation={animation index}** - set animation, index numbering starts from 0. Animations 10-13 draw by the 3D map of the garland: while the unit does not use a map, a command with such an index changes nothing
 1. **duration={seconds}** - sets current effect (palette/animation) duration; random cycling starts after specified time elapses
 1. **brightness={brightness}** - sets brightness (0..255)
 1. **brightness up** - increases brightness (exponential)

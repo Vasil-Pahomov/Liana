@@ -42,6 +42,10 @@ public:
     // Whether the effect can play now: it is registered, and if it draws by the positions of the LEDs
     // (EffectInfo::needsMap), the engine has them from the stored LED map. A map that has just been stored or
     // removed counts from the next tick() or select().
+    // The player never picks an effect that is not available by itself: random cycling skips it, and at night
+    // NIGHT_ANIMATION_INDEX plays in place of a night effect that waits for the map (and gives way to it as
+    // soon as the map is there). When nothing the user has left in cycling can play, NIGHT_ANIMATION_INDEX
+    // plays alone.
     bool available(int animId) const;
     // during the mapping mode the palette is only remembered for the effect that follows it
     void setPalette(int palInd);
@@ -64,7 +68,7 @@ public:
     // restarts the watchdog: the mode ends MAP_TIMEOUT_MS after the last call
     void mapTouch();
     // Leaves the mode: the effect that was playing returns (the night effect if the night has begun meanwhile,
-    // "off" if the strip was off), fading in from black. `reason` must be a string literal: "client",
+    // "off" if the strip was off, another one if it needs a LED map that is gone), fading in from black. `reason` must be a string literal: "client",
     // "timeout", "settings". Does nothing outside the mode.
     void mapEnd(const char* reason);
     bool mapping() const { return animInd == ANIMATION_MAP_INDEX; }
@@ -87,7 +91,9 @@ public:
     void setSolid(const SolidParams& p);
     const SolidParams& solid() const;
 
-    // excluding effects/palettes from random cycling, persisted; the last enabled one cannot be disabled
+    // Excluding effects/palettes from random cycling, persisted. The last enabled one cannot be disabled;
+    // of the effects that is the last one that is enabled and can play now (the start animation does not
+    // count: it is not cycled).
     void setAnimEnabled(int id, bool enabled);
     void setPalEnabled(int index, bool enabled);
 
@@ -101,7 +107,8 @@ public:
     // Brings the running state in line with settings changed at runtime (the setup page), without a restart:
     // the strip is reallocated for a new number of LEDs or color order (or when it failed to start), the
     // brightness and night brightness of the form take effect at once (replacing a brightness set by MQTT),
-    // a new night window is checked at once, a new night effect replaces the old one if it is playing, and
+    // a new night window is checked at once, a new night effect replaces the old one if it is playing (as
+    // does the one the night gets when the new strip brings the stored LED map into use or out of it), and
     // a new cycling interval counts from now. `before` is a copy of the settings taken before the change.
     // The LED mapping mode, if it is on, ends first (reason "settings").
     ApplyResult applySettings(const Settings& before);
@@ -138,10 +145,20 @@ private:
 
     // Brings the engine in line with the stored LED map when that has been replaced or removed since the
     // engine read it: the positions are read anew, and a current effect that needs the map starts over on
-    // them or, when there is no usable map any more, gives way to fallbackAnim(). Notifies if anything was read.
+    // them or, when there is no usable map any more, gives way to fallbackAnim(). The night effect that is
+    // playing gives way to the one the night has now, see nightAnim(). Notifies if anything was read.
     void syncGeometry();
+    // bit set: the effect 1..ANIM_COUNT-1 cannot play now, see available()
+    uint16_t unavailableMask() const;
+    // The mask random cycling goes by: the effects the user has excluded and those that cannot play now.
+    // When that leaves none, NIGHT_ANIMATION_INDEX alone (cyclingMask() in cycling.h).
+    uint16_t cycleMask() const;
+    // a random effect of cycleMask() other than `exclude` (-1: any); -1 when there is none
+    int pickAnim(int exclude) const;
+    // what plays at night: settings.nightAnim, or NIGHT_ANIMATION_INDEX while that one cannot play
+    int nightAnim() const;
     // what plays in place of an effect that cannot: the night effect at night, otherwise a random effect
-    // of those enabled for cycling
+    // of cycleMask()
     int fallbackAnim() const;
 
     void start(int animId, int palInd);   // makes the effect current for a full interval, see select()

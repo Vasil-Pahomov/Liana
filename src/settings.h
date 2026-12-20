@@ -34,7 +34,9 @@ struct Settings {
     bool nightEnabled = (NIGHT_MODE_ENABLED != 0);
     int nightStart = NIGHT_START_MINUTE;   // minutes since midnight, 0..1439
     int nightEnd = NIGHT_END_MINUTE;       // minutes since midnight, 0..1439
-    int nightAnim = NIGHT_ANIMATION_INDEX; // cyclable effect id, 1..ANIM_COUNT-1
+    // A cyclable effect id, 1..ANIM_COUNT-1, that this build has an effect for. It may be one that cannot
+    // play now for want of the LED map: what plays at night then is told by Player::nightAnim().
+    int nightAnim = NIGHT_ANIMATION_INDEX;
     int nightBrightness = NIGHT_BRIGHTNESS;
 
     // clamps all fields to valid ranges
@@ -47,10 +49,9 @@ struct Settings {
 
     unsigned long cycleMs() const { return (unsigned long)cycleSeconds * 1000UL; }
 
-    int enabledAnimsCount() const;
+    // Of the effects only the mask is kept here: which of them take part in cycling depends on what can
+    // play as well, and that is the business of Player (Player::setAnimEnabled(), cycleMask()).
     int enabledPalsCount() const;
-    // special effects (magic, solid color, OTA, off) are always "enabled"
-    bool isAnimEnabled(int id) const;
     bool isPalEnabled(int index) const;
     void setAnimEnabled(int id, bool enabled);
     void setPalEnabled(int index, bool enabled);

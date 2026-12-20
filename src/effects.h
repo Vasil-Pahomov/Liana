@@ -121,13 +121,15 @@ struct EffectInfo {
     // from a stored LED map (Player::available()), so setUp() and run() always see geo->mapped. Even then the
     // garland may have no width, depth or height (xMin == xMax, yMin == yMax, zMax == 0: all the LEDs on one
     // line or at one height), so an effect must not divide by an extent of the box without checking it.
-    // Only for an effect with an id of its own (ANIMATION_*_INDEX), until the player learns to skip what cannot
-    // play: cycling, the night effect and Player::fallbackAnim() take the effects 1..ANIM_COUNT-1 unchecked,
-    // and the web page shows an effect excluded from cycling and one without a map alike.
+    // A regular effect (1..ANIM_COUNT-1) may need the map as well: the player never picks by itself what
+    // cannot play (random cycling, the night effect, see Player::available()). The web page shows an effect
+    // excluded from cycling and one without a map alike, and tells below the list which ones wait for the map.
     bool needsMap;
 };
 
-// The registry. Regular effects have ids 0..ANIM_COUNT-1, special ones use ANIMATION_*_INDEX.
+// The registry. Regular effects have ids 0..ANIM_COUNT-1, special ones use ANIMATION_*_INDEX. An id may have
+// no effect in a build: those that draw by the LED map are left out with SUPPORT_MAP_EFFECTS=0.
+// NIGHT_ANIMATION_INDEX is always there and needs no map: the player falls back on it.
 extern const EffectInfo EFFECTS[];
 extern const int EFFECT_COUNT;
 
@@ -139,7 +141,7 @@ const EffectInfo* findEffect(int id);
 // is valid here; whether it can play now is told by Player::available(), and Player::select() checks that.
 bool isValidAnimIndex(int animIndex);
 
-// factories, one per effect source file
+// factories, one per effect source file (anim_sweep.cpp has four)
 Effect* createEffectStart();
 Effect* createEffectRun();
 Effect* createEffectPixieDust();
@@ -150,6 +152,10 @@ Effect* createEffectSpread();
 Effect* createEffectFly();
 Effect* createEffectPulse();
 Effect* createEffectStatic();
+Effect* createEffectRings();
+Effect* createEffectWave();
+Effect* createEffectSpin();
+Effect* createEffectRise();
 Effect* createEffectMagic();
 Effect* createEffectSolid();
 Effect* createEffectOTA();

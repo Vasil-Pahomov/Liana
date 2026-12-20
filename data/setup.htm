@@ -28,10 +28,13 @@ function loadNightEffects() {
 				if (!e.cyclable) continue;
 				const opt = document.createElement('option');
 				opt.value = e.id;
-				opt.textContent = e.title;
+				opt.textContent = e.title + (e.needsMap ? ' (по карте)' : '');
+				if (e.needsMap) document.getElementById('nightMap').style.display = '';
 				sel.appendChild(opt);
 			}
 			sel.value = current;
+			// not in the catalog (it needs the map, and this unit has no room for one): kept as it is
+			if (sel.value !== current) sel.add(new Option(current, current, true, true));
 		})
 		.catch(function (err) { console.log('catalog: ' + err); });
 }
@@ -76,6 +79,7 @@ function loadNightEffects() {
 					<option value='{{nightAnim}}'>{{nightAnim}}</option>
 				</select>
 			</label>
+			<div id='nightMap' style='display:none;font-size:.8em'>Эффект «по карте» играет, пока модуль использует 3D-карту гирлянды; без неё ночью — «Звёзды».</div>
 			<label>Яркость ночью (0..255)
 				<input type='number' min='0' max='255' name='nightBrightness' value='{{nightBrightness}}'>
 			</label>

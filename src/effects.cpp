@@ -9,8 +9,8 @@ void Effect::attach(const EffectContext& ctx) {
     geo = ctx.geo;
 }
 
-// Single source of truth for effect ids, names and UI labels. The UI builds its lists from /api/catalog.
-// The last two columns are restartOnPaletteChange and needsMap.
+// Single source of truth for effect ids, names and UI labels. The UI builds its lists from /api/catalog,
+// in the order of the rows. The last two columns are restartOnPaletteChange and needsMap.
 const EffectInfo EFFECTS[] = {
     { ANIMATION_START_INDEX, "start",     "Начальная", createEffectStart,     true,  false },
     { 1,                     "run",       "Бег",       createEffectRun,       true,  false },
@@ -22,11 +22,19 @@ const EffectInfo EFFECTS[] = {
     { 7,                     "fly",       "Полёт",     createEffectFly,       false, false },
     { 8,                     "pulse",     "Пульс",     createEffectPulse,     false, false },
     { 9,                     "static",    "Статика",   createEffectStatic,    false, false },
+#if SUPPORT_MAP_EFFECTS
+    { 10,                    "rings",     "Кольца",    createEffectRings,     false, true },
+    { 11,                    "wave",      "Волна",     createEffectWave,      false, true },
+    { 12,                    "spin",      "Вращение",  createEffectSpin,      false, true },
+    { 13,                    "rise",      "Подъём",    createEffectRise,      false, true },
+#endif
     { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false, false },
     { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false, false },
     { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false, false },
     { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false, false },
+#if SUPPORT_MAP_EFFECTS
     { ANIMATION_MAPTEST_INDEX, "maptest", "Проверка карты", createEffectMapTest, false, true },
+#endif
     { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false, false },
 };
 

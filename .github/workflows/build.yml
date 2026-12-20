@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [nodemcuv2, d1_mini, esp32dev]
+        env: [nodemcuv2, d1_mini, esp01s, esp32dev]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,6 +22,15 @@ jobs:
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
       - run: pip install platformio
       - run: pio run -e ${{ matrix.env }}
+      - if: matrix.env == 'esp01s'
+        run: |
+          bin=.pio/build/esp01s/firmware.bin
+          # ArduinoOTA: the running image and the new one, each rounded up to 4096, must fit below the file
+          # system (0xEB000 in eagle.flash.1m64.ld), 117 sectors each. PlatformIO itself checks 958448 only.
+          size=$(stat -c %s "$bin")
+          if [ "$size" -gt 479232 ]; then echo "firmware.bin is $size bytes, an OTA update has room for 479232"; exit 1; fi
+          # SUPPORT_MAP_EFFECTS=0 has reached the sources: the registry row of the map test is gone
+          if grep -q maptest "$bin"; then echo 'the map effects are compiled in'; exit 1; fi
       - run: pio run -e ${{ matrix.env }} -t buildfs
 
   button-variant:

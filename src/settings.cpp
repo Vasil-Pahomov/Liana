@@ -2,6 +2,7 @@
 #include "fs_compat.h"
 #include "settings.h"
 #include "palette.h"
+#include "effects.h"
 #include "enable_mask.h"
 #include "time_of_day.h"
 
@@ -49,8 +50,12 @@ void Settings::validate() {
     if (mqttPort < 0 || mqttPort > 65535) mqttPort = 0;
     if (nightStart < 0 || nightStart >= MINUTES_PER_DAY) nightStart = NIGHT_START_MINUTE;
     if (nightEnd < 0 || nightEnd >= MINUTES_PER_DAY) nightEnd = NIGHT_END_MINUTE;
-    // the start animation (0) is not a night effect: it lasts START_ANIMATION_MS and is never cycled
-    if (nightAnim <= ANIMATION_START_INDEX || nightAnim >= ANIM_COUNT) nightAnim = NIGHT_ANIMATION_INDEX;
+    // The start animation (0) is not a night effect: it lasts START_ANIMATION_MS and is never cycled.
+    // Nor is an id this build has no effect for (SUPPORT_MAP_EFFECTS): nothing could ever play it.
+    // An effect that waits for the LED map is kept: Player::nightAnim() finds a stand-in meanwhile.
+    if (nightAnim <= ANIMATION_START_INDEX || nightAnim >= ANIM_COUNT || findEffect(nightAnim) == nullptr) {
+        nightAnim = NIGHT_ANIMATION_INDEX;
+    }
     if (nightBrightness < 0 || nightBrightness > 255) nightBrightness = NIGHT_BRIGHTNESS;
 }
 
@@ -145,13 +150,7 @@ bool Settings::save() {
     return true;
 }
 
-int Settings::enabledAnimsCount() const { return enabledCount(disabledAnims, ANIM_COUNT); }
 int Settings::enabledPalsCount() const { return enabledCount(disabledPals, PALETTE_COUNT); }
-
-bool Settings::isAnimEnabled(int id) const {
-    if (id < 0 || id >= ANIM_COUNT) return true;
-    return isEnabled(disabledAnims, id, ANIM_COUNT);
-}
 
 bool Settings::isPalEnabled(int index) const { return isEnabled(disabledPals, index, PALETTE_COUNT); }
 

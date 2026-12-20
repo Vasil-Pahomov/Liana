@@ -181,7 +181,18 @@ static void sendJson(void (*fill)(JsonObject)) {
   JsonDocument doc;
   fill(doc.to<JsonObject>());
   String out;
+  // Short of memory the document drops what does not fit, and the String stops growing: the page would get
+  // a JSON that is valid but incomplete, or one cut in the middle. An error instead (the main page asks
+  // again, the setup page keeps the night effect it has). The size is that of the String itself:
+  // serializeJson() counts what its writer reports, and the writer of a String reports a character it
+  // could not add as written when the character came in a run (a number, true, false, null); its last
+  // flush, in its destructor, comes after the count.
+  size_t need = measureJson(doc);
   serializeJson(doc, out);
+  if (doc.overflowed() || out.length() != need) {
+    webServer.send(503, "text/plain", "no memory");
+    return;
+  }
   webServer.sendHeader("Cache-Control", "no-cache");
   webServer.send(200, "application/json", out);
 }

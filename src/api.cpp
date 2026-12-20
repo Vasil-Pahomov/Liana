@@ -53,8 +53,9 @@ static const char* effectKind(int id)
 
 void catalogToJson(JsonObject obj)
 {
-    // A unit that has no LED map and no room for one (esp01s: docs/mapping.md, section 2.2) never gets the
-    // positions of the LEDs. The effects that draw by them are left out there: nobody could ever select them.
+    // A unit that has no LED map and no room for one (docs/mapping.md, section 2.2) never gets the positions
+    // of the LEDs. The effects that draw by them are left out there: nobody could ever select them. (The build
+    // for esp01s has no such effects at all, SUPPORT_MAP_EFFECTS; this covers any other small file system.)
     LedmapInfo stored = ledmapInfo();
     bool mapPossible = stored.present || stored.maxCount > 0;
 
@@ -67,7 +68,8 @@ void catalogToJson(JsonObject obj)
         e["name"] = info.name;
         e["title"] = info.title;
         e["kind"] = effectKind(info.id);
-        // regular effects except the start one take part in random cycling and can be excluded by the user
+        // regular effects except the start one take part in random cycling (while they can play, see
+        // "needsMap"), can be excluded from it by the user and can be the night effect
         e["cyclable"] = (info.id > ANIMATION_START_INDEX && info.id < ANIM_COUNT);
         // can be selected only while "mapUsable" of the state is true
         e["needsMap"] = info.needsMap;
