@@ -15,6 +15,7 @@ import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
 import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
+import io.github.vasilpahomov.lianamapper.base.model.StationDiagnostics
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.LinkFailure
 import io.github.vasilpahomov.lianamapper.base.rig.MappingParams
@@ -167,6 +168,33 @@ class CaptureTextsTest {
         )
         val brownOut = CaptureTexts.notice(CaptureNotice.PossibleBrownOut(level = 40, estimatedCurrentA = 9.4, suggestedLevel = 20))
         assertEquals(res(R.string.capture_notice_brown_out, 40, 9.4, 20), brownOut)
+    }
+
+    @Test
+    fun `too few LEDs is told with how many were recognised, how many were needed and how many spots there were`() {
+        val diagnostics = StationDiagnostics(
+            peaksInReference = 340, ledsDecoded = 12, ledsNeeded = 20, problems = listOf(StationProblem.TOO_FEW_LEDS),
+        )
+        val rejected = StationResult.Rejected(StationRejection.UNUSABLE, diagnostics.problems, diagnostics = diagnostics)
+        val counted = UiText.Plural(R.plurals.capture_problem_too_few_counts, 12, listOf(12, 20, 340))
+        assertEquals(res(R.string.capture_notice_rejected, counted), CaptureTexts.notice(CaptureNotice.StationFinished(rejected)))
+        // the guidance card says the same as the snackbar
+        val shown = ready().copy(lastStation = rejected)
+        assertTrue(res(R.string.capture_notice_rejected, counted) in CaptureTexts.guidance(shown).details)
+        // without the counts (no diagnostics, or none from the end of the sequence): the plain advice
+        assertEquals(
+            res(R.string.capture_notice_rejected, res(R.string.capture_problem_too_few)),
+            CaptureTexts.notice(CaptureNotice.StationFinished(rejected.copy(diagnostics = null))),
+        )
+        assertEquals(
+            res(R.string.capture_problem_too_few),
+            CaptureTexts.problem(StationProblem.TOO_FEW_LEDS, diagnostics = diagnostics.copy(ledsNeeded = 0)),
+        )
+        // the counts belong to too few LEDs alone
+        assertEquals(
+            res(R.string.capture_problem_moved),
+            CaptureTexts.problem(StationProblem.CAMERA_MOVED, diagnostics = diagnostics),
+        )
     }
 
     @Test

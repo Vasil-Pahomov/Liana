@@ -28,7 +28,7 @@ fun interface CaptureLog {
                 " spots ${f.peaks} shift ${num(f.shiftPx, 1)} px residual ${num(f.residualPx)} px matched ${num(f.matchedShare)}"
 
         internal fun diagnostics(d: StationDiagnostics): String =
-            "peaks ${d.peaksInReference} decoded ${d.ledsDecoded} drift ${num(d.driftPx)} px max shift ${num(d.maxShiftPx, 1)} px" +
+            "peaks ${d.peaksInReference} decoded ${d.ledsDecoded} needed ${d.ledsNeeded} drift ${num(d.driftPx)} px max shift ${num(d.maxShiftPx, 1)} px" +
                 " residual ${num(d.registrationResidualPx)} px retried ${d.retriedFrames} invalid ${num(d.invalidShare)}" +
                 " both ${num(d.worstBothLitShare)} neither ${num(d.worstNeitherLitShare)} clipped ${num(d.clippedPeakShare)}" +
                 " median ${num(d.medianPeak)} background ${num(d.backgroundLevel, 1)} core ${num(d.medianCoreRadiusPx, 1)} px" +

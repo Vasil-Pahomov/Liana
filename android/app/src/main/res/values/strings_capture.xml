@@ -120,6 +120,10 @@
     <!-- what went wrong at a station, as what to do -->
     <string name="capture_problem_no_leds">No LEDs found: point the camera at the garland and dim the room</string>
     <string name="capture_problem_too_few">Too few LEDs recognised: hold still and keep the whole garland in view</string>
+    <plurals name="capture_problem_too_few_counts">
+        <item quantity="one">%1$d LED recognised, at least %2$d needed (bright spots in all: %3$d): hold still and keep the whole garland in view</item>
+        <item quantity="other">%1$d LEDs recognised, at least %2$d needed (bright spots in all: %3$d): hold still and keep the whole garland in view</item>
+    </plurals>
     <string name="capture_problem_moved">The camera moved more than can be allowed for: hold the phone firmer, rest it on something or choose Hand-held in the settings</string>
     <string name="capture_problem_moved_tripod">The tripod moved during the shot: check that it stands firm and shoot again</string>
     <string name="capture_problem_moved_handheld">The camera moved too much even for hand-held shooting: hold the phone with both hands and press your elbows to your body</string>

@@ -9,6 +9,7 @@ import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
 import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
+import io.github.vasilpahomov.lianamapper.base.model.StationDiagnostics
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.LinkFailure
 import io.github.vasilpahomov.lianamapper.capture.CaptureNotice
@@ -391,13 +392,28 @@ object CaptureTexts {
      * What to do about [problem], as a sentence. A moved camera is told by [method] and [motion], how the station
      * was shot ([StationResult.method], [StationResult.motion]): with the object turned in front of the phone, the
      * object was still swaying or the tripod was touched; on a tripod the tripod was knocked; held steadily, the
-     * loosest setting is one way out; held freely, only a steadier hold is.
+     * loosest setting is one way out; held freely, only a steadier hold is. Too few LEDs is told with the counts
+     * of the decoder when its [diagnostics] have them: how many were recognised, how many were needed and how many
+     * bright spots the frame had (far more spots than LEDs is the garland's light on the branches).
      */
     fun problem(
         problem: StationProblem,
         motion: MotionTolerance = MotionTolerance.STEADY,
         method: CaptureMethod = CaptureMethod.WALK_AROUND,
-    ): UiText = UiText.Res(
+        diagnostics: StationDiagnostics? = null,
+    ): UiText {
+        if (problem == StationProblem.TOO_FEW_LEDS && diagnostics != null && diagnostics.ledsNeeded > 0) {
+            val decoded = diagnostics.ledsDecoded
+            return UiText.Plural(
+                R.plurals.capture_problem_too_few_counts,
+                decoded,
+                listOf(decoded, diagnostics.ledsNeeded, diagnostics.peaksInReference),
+            )
+        }
+        return problemText(problem, motion, method)
+    }
+
+    private fun problemText(problem: StationProblem, motion: MotionTolerance, method: CaptureMethod): UiText = UiText.Res(
         when (problem) {
             StationProblem.NO_LEDS_FOUND -> R.string.capture_problem_no_leds
             StationProblem.TOO_FEW_LEDS -> R.string.capture_problem_too_few
@@ -581,7 +597,7 @@ object CaptureTexts {
         val problem = result.problems.firstOrNull()
         // for a station the decoder gave up on, its complaint says more than the verdict
         val why = if (problem != null && (result.reason == StationRejection.UNUSABLE || result.reason == StationRejection.ABORTED)) {
-            problem(problem, motion, method)
+            problem(problem, motion, method, result.diagnostics)
         } else {
             rejection(result.reason)
         }

@@ -253,6 +253,7 @@ class DefaultMapCodec : MapCodec {
     private fun diagnostics(v: StationDiagnostics) = obj(
         "peaksInReference" to JsonPrimitive(v.peaksInReference),
         "ledsDecoded" to JsonPrimitive(v.ledsDecoded),
+        "ledsNeeded" to JsonPrimitive(v.ledsNeeded),
         "driftPx" to num(v.driftPx),
         "maxShiftPx" to num(v.maxShiftPx),
         "registrationResidualPx" to num(v.registrationResidualPx),
@@ -273,6 +274,7 @@ class DefaultMapCodec : MapCodec {
         return StationDiagnostics(
             peaksInReference = r.intOr("peaksInReference", d.peaksInReference),
             ledsDecoded = r.intOr("ledsDecoded", d.ledsDecoded),
+            ledsNeeded = r.intOr("ledsNeeded", d.ledsNeeded),
             driftPx = r.doubleOr("driftPx", d.driftPx),
             maxShiftPx = r.doubleOr("maxShiftPx", d.maxShiftPx),
             registrationResidualPx = r.doubleOr("registrationResidualPx", d.registrationResidualPx),

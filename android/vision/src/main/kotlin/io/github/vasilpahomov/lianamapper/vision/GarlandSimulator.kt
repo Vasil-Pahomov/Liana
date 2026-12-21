@@ -40,6 +40,17 @@ internal class SimImperfections(
     val glowSigmaPx: Double = 10.0,
     /** how far beside the LED that patch is: standard deviation per axis, pixels */
     val glowOffsetPx: Double = 8.0,
+    /**
+     * Small sharp glints around each LED, lit with it: the needles of a live tree it shines on, tinsel. Each is a
+     * spot of its own for the decoder, and it decodes to the LED's code. So many per LED, each at [glintShare] of the
+     * LED's peak (under the 30 % from which a second image makes a LED ambiguous) ...
+     */
+    val glintsPerLed: Int = 0,
+    val glintShare: Double = 0.15,
+    val glintSigmaPx: Double = 1.0,
+    /** ... at a distance evenly between these, pixels: beyond the 10 px within which the scan may merge two maxima */
+    val glintMinDistancePx: Double = 12.0,
+    val glintMaxDistancePx: Double = 24.0,
 )
 
 /**
@@ -94,7 +105,8 @@ internal class SyntheticGarland(
 
     private val coreReach = max(3, (CORE_REACH_SIGMAS * options.spotSigmaPx).roundToInt())
     private val glowReach = (GLOW_REACH_SIGMAS * imperfections.glowSigmaPx).roundToInt()
-    private val profile = FloatArray(2 * max(HALO_REACH, max(coreReach, glowReach)) + 1)
+    private val glintReach = max(3, (CORE_REACH_SIGMAS * imperfections.glintSigmaPx).roundToInt())
+    private val profile = FloatArray(2 * max(max(HALO_REACH, glintReach), max(coreReach, glowReach)) + 1)
 
     /** standard normal values, zero mean and unit variance over the table */
     private val unitGauss = FloatArray(NOISE_SIZE)
@@ -115,6 +127,10 @@ internal class SyntheticGarland(
     private val gain: DoubleArray
     private val glowDx: FloatArray
     private val glowDy: FloatArray
+
+    /** where the glints of LED i are: entries i * glintsPerLed until (i + 1) * glintsPerLed */
+    private val glintDx: FloatArray
+    private val glintDy: FloatArray
 
     /** tx, ty, roll of the hand at frame 0, 1, 2, ... as far as they were asked for */
     private var walk = DoubleArray(0)
@@ -160,6 +176,19 @@ internal class SyntheticGarland(
         }
         glowDx = FloatArray(options.ledCount) { (imperfections.glowOffsetPx * spread.nextGaussian()).toFloat() }
         glowDy = FloatArray(options.ledCount) { (imperfections.glowOffsetPx * spread.nextGaussian()).toFloat() }
+
+        // a generator of their own: the glints leave every other imperfection as it was
+        val glints = SplitMix(mix(options.seed, SALT_GLINT))
+        val n = options.ledCount * max(0, imperfections.glintsPerLed)
+        glintDx = FloatArray(n)
+        glintDy = FloatArray(n)
+        for (i in 0 until n) {
+            val angle = 2 * Math.PI * glints.nextDouble()
+            val distance = imperfections.glintMinDistancePx +
+                (imperfections.glintMaxDistancePx - imperfections.glintMinDistancePx) * glints.nextDouble()
+            glintDx[i] = (distance * cos(angle)).toFloat()
+            glintDy[i] = (distance * sin(angle)).toFloat()
+        }
     }
 
     override fun station(azimuthDeg: Double, distance: Double, cameraHeight: Double): SimStation {
@@ -250,6 +279,10 @@ internal class SyntheticGarland(
                     if (options.haloShare > 0.0) draw(u, v, amplitude * options.haloShare, HALO_SIGMA_PX, HALO_REACH)
                     if (imperfections.glowShare > 0.0) {
                         draw(u + glowDx[led], v + glowDy[led], amplitude * imperfections.glowShare, imperfections.glowSigmaPx, glowReach)
+                    }
+                    for (g in 0 until imperfections.glintsPerLed) {
+                        val k = led * imperfections.glintsPerLed + g
+                        draw(u + glintDx[k], v + glintDy[k], amplitude * imperfections.glintShare, imperfections.glintSigmaPx, glintReach)
                     }
                 }
             }
@@ -423,6 +456,7 @@ internal class SyntheticGarland(
         private const val SALT_GRAVITY = 0x47524156L
         private const val SALT_LAYOUT = 0x4C41594FL
         private const val SALT_SPREAD = 0x53505244L
+        private const val SALT_GLINT = 0x474C4E54L
 
         /** linear light 0..1 in [ENCODE_STEPS] steps -> sRGB luma 0..255, to be interpolated */
         private const val ENCODE_STEPS = 4096

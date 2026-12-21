@@ -1,5 +1,7 @@
 package io.github.vasilpahomov.lianamapper.base.model
 
+import kotlin.math.ceil
+
 /**
  * The luma (Y) plane of one camera frame, as the sensor delivers it (not rotated for display):
  * [width] x [height] bytes, row-major, no padding, 0..255, in the tone curve of the camera (close to sRGB).
@@ -118,6 +120,8 @@ data class StationDiagnostics(
     val peaksInReference: Int = 0,
     /** LEDs decoded to an index */
     val ledsDecoded: Int = 0,
+    /** the decoded LEDs a usable station needs ([DecodeOptions.ledsNeeded]); 0 when the sequence did not run to its end */
+    val ledsNeeded: Int = 0,
     /** how far the constellation moved between the first and the last reference frame, pixels (median) */
     val driftPx: Double = 0.0,
     /** the largest shift of an accepted frame against the reference that was compensated, pixels */
@@ -205,8 +209,8 @@ enum class MotionTolerance {
 
 /** Tunables of the decoder; the defaults are meant to work. */
 data class DecodeOptions(
-    /** fewer decoded LEDs than this share of the reference spots (and at least [minLeds]) is TOO_FEW_LEDS */
-    val minDecodedShare: Double = 0.3,
+    /** fewer decoded LEDs than this share of the reference spots, or than [minLeds], is TOO_FEW_LEDS: see [ledsNeeded] */
+    val minDecodedShare: Double = 0.2,
     val minLeds: Int = 8,
     /** how many times in a row a frame may be answered with [FrameVerdict.RETRY] before the station is aborted */
     val maxRetries: Int = 3,
@@ -217,6 +221,21 @@ data class DecodeOptions(
 ) {
     /** How many times in a row the decoder answers RETRY at most: [maxRetries], hand-held at least [HANDHELD_RETRIES]. */
     val retriesInRow: Int get() = if (motion == MotionTolerance.HANDHELD) maxOf(maxRetries, HANDHELD_RETRIES) else maxRetries
+
+    /**
+     * The decoded LEDs a station of a garland of [ledCount] LEDs needs to be usable, with [spots] bright spots in
+     * its reference frame: [minLeds] (no more than the garland has), and [minDecodedShare] of the spots, of which
+     * no more than [ledCount] are counted. A garland cannot show more spots than it has LEDs; the rest is its light
+     * on what is around it, and on a live tree every LED lights a few needles, each a spot of its own: counted in
+     * full, they asked for more LEDs than the garland has.
+     *
+     * Fewer shared LEDs than [minLeds] let wrong poses into the reconstruction; the share turns away a station of
+     * which only a few spots decoded, the rest being unreadable.
+     */
+    fun ledsNeeded(ledCount: Int, spots: Int): Int {
+        val counted = minOf(maxOf(spots, 0), maxOf(ledCount, 0))
+        return maxOf(minOf(minLeds, ledCount), ceil(minDecodedShare * counted - 1e-9).toInt())
+    }
 
     companion object {
         /** a shaking hand spoils more frames: retried up to so many times in a row at least */

@@ -516,8 +516,31 @@ class StationDecoderTest {
         assertEquals(listOf(StationProblem.TOO_FEW_LEDS), run.result.diagnostics.problems)
         assertFalse(run.result.diagnostics.usable)
         assertTrue(run.result.observations.isNotEmpty())
+        assertEquals(150, run.result.diagnostics.ledsNeeded)
         val share = StationRun(sim, station, 8, DecodeOptions(minDecodedShare = 1.01)).run()
         assertEquals(listOf(StationProblem.TOO_FEW_LEDS), share.result.diagnostics.problems)
+    }
+
+    @Test
+    fun `the light of the LEDs on the needles of a live tree does not ask for more LEDs than the garland has`() {
+        // every LED lights a few needles beside it, and each is a spot of its own in the reference frame
+        val leds = 50
+        val options = SimOptions(ledCount = leds, handShakePx = 2.0)
+        val sim = SyntheticGarland(options, SimImperfections(glintsPerLed = 8))
+        val station = sim.station(100.0)
+        // the level the LEDs alone settle at: the needles add spots, not light to judge the LEDs by
+        val run = StationRun(sim, station, settledLevel(garland(options), station)).run()
+        val score = report("needles", run)
+        val d = run.result.diagnostics
+        assertFalse(run.aborted)
+        assertEquals(0, score.wrong)
+        assertTrue(score.decoded >= 0.9 * score.visible, "$score")
+        // so many spots that 30 % of all of them, the rule before, was more than the LEDs the frame showed
+        assertTrue(0.3 * d.peaksInReference > score.visible, "${d.peaksInReference} spots, ${score.visible} LEDs in view")
+        // 20 % of the 50 LEDs: the spots beyond the number of LEDs do not count
+        assertEquals(10, d.ledsNeeded)
+        assertFalse(StationProblem.TOO_FEW_LEDS in d.problems, "${d.problems}")
+        assertTrue(d.usable, "${d.problems}")
     }
 
     @Test

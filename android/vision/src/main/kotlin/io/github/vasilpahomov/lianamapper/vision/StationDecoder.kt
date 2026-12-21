@@ -1296,10 +1296,11 @@ internal class StreamingStationDecoder(
         radii.sort()
 
         val found = spots!!
+        val needed = options.ledsNeeded(ledCount, found.count)
         val problems = ArrayList<StationProblem>()
         if (observations.isEmpty()) {
             problems += StationProblem.NO_LEDS_FOUND
-        } else if (observations.size < max(min(options.minLeds, ledCount).toDouble(), options.minDecodedShare * found.count)) {
+        } else if (observations.size < needed) {
             problems += StationProblem.TOO_FEW_LEDS
         }
         // with the camera declared still, any motion went into the samples uncorrected
@@ -1311,6 +1312,7 @@ internal class StreamingStationDecoder(
 
         val diagnostics = diagnostics(problems).copy(
             ledsDecoded = observations.size,
+            ledsNeeded = needed,
             invalidShare = if (m == 0) 0.0 else 1.0 - validPixels.toDouble() / m,
             medianCoreRadiusPx = if (radii.isEmpty()) 0.0 else radii[radii.size / 2],
             ambiguousLeds = ambiguousLeds,

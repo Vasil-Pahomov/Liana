@@ -14,6 +14,7 @@ import io.github.vasilpahomov.lianamapper.base.model.CaptureMethod
 import io.github.vasilpahomov.lianamapper.base.model.LedStatus
 import io.github.vasilpahomov.lianamapper.base.model.MotionTolerance
 import io.github.vasilpahomov.lianamapper.base.model.ReconWarning
+import io.github.vasilpahomov.lianamapper.base.model.StationDiagnostics
 import io.github.vasilpahomov.lianamapper.base.model.StationProblem
 import io.github.vasilpahomov.lianamapper.base.rig.LinkFailure
 import io.github.vasilpahomov.lianamapper.base.rig.MappingParams
@@ -314,6 +315,11 @@ class CaptureStringsTest {
                 for (method in CaptureMethod.entries) add(CaptureTexts.problem(problem, motion, method))
             }
             for (method in CaptureMethod.entries) add(CaptureTexts.problemShort(problem, method))
+        }
+        // too few LEDs with the counts of the decoder, one and many of them
+        for (decoded in listOf(1, 3, 12, 21)) {
+            val counts = StationDiagnostics(peaksInReference = 340, ledsDecoded = decoded, ledsNeeded = 20)
+            add(CaptureTexts.problem(StationProblem.TOO_FEW_LEDS, diagnostics = counts))
         }
         for (rejection in StationRejection.entries) add(CaptureTexts.rejection(rejection))
         for (warning in ReconWarning.entries) {

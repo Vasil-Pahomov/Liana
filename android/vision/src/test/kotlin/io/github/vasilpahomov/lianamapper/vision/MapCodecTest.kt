@@ -369,7 +369,7 @@ class MapCodecTest {
             ),
             upInCamera = Vec3(0.02, -0.999, 0.03),
             diagnostics = StationDiagnostics(
-                peaksInReference = 140, ledsDecoded = 131, driftPx = 3.5, maxShiftPx = 9.25, registrationResidualPx = 0.31,
+                peaksInReference = 140, ledsDecoded = 131, ledsNeeded = 28, driftPx = 3.5, maxShiftPx = 9.25, registrationResidualPx = 0.31,
                 retriedFrames = 2, invalidShare = 0.12, worstBothLitShare = 0.03, worstNeitherLitShare = 0.04,
                 clippedPeakShare = 0.07, medianPeak = 0.44, backgroundLevel = 12.0, medianCoreRadiusPx = 1.6,
                 ambiguousLeds = 1, problems = listOf(StationProblem.OVEREXPOSED, StationProblem.REFLECTIONS),
@@ -503,7 +503,7 @@ class MapCodecTest {
         )
         assertEquals(
             setOf(
-                "peaksInReference", "ledsDecoded", "driftPx", "maxShiftPx", "registrationResidualPx", "retriedFrames",
+                "peaksInReference", "ledsDecoded", "ledsNeeded", "driftPx", "maxShiftPx", "registrationResidualPx", "retriedFrames",
                 "invalidShare", "worstBothLitShare", "worstNeitherLitShare", "clippedPeakShare", "medianPeak",
                 "backgroundLevel", "medianCoreRadiusPx", "ambiguousLeds", "problems",
             ),
