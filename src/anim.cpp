@@ -281,19 +281,6 @@ void Anim::select(int effectId, int palInd)
     Serial.print('('); Serial.print(info->name); Serial.print(')');
 }
 
-void Anim::setPalette(int palInd)
-{
-    if (palInd < 0 || palInd >= PALETTE_COUNT) return;
-    Slot& s = slots[cur];
-    if (s.effect == nullptr) return;
-    if (s.info->restartOnPaletteChange) {
-        select(s.info->id, palInd);
-    } else {
-        s.ctx.palette = PALETTES[palInd].palette;
-        s.effect->setPalette(s.ctx.palette);
-    }
-}
-
 void Anim::run()
 {
     if (!initialized || !timeReached(nextFrameMs)) {

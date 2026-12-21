@@ -4,7 +4,7 @@
 // The effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md, section 9.4).
 // Each is one pattern that repeats along a direction of the garland and moves along it; the math is in
 // sweep.h. All of them need the map (EffectInfo::needsMap), so the positions never change under them and the
-// places found in setUp() hold for every frame. The palette is read in every frame: a new one needs no restart.
+// places found in setUp() hold for every frame.
 
 // The phase added in one frame (FRAME_MS), of SWEEP_PERIOD. All of them divide the period, so the picture
 // repeats exactly.

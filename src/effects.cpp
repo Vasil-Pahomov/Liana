@@ -10,34 +10,34 @@ void Effect::attach(const EffectContext& ctx) {
 }
 
 // Single source of truth for effect ids, names and UI labels. The UI builds its lists from /api/catalog,
-// in the order of the rows. The last two columns are restartOnPaletteChange and needsMap.
+// in the order of the rows. The last column is needsMap.
 const EffectInfo EFFECTS[] = {
-    { ANIMATION_START_INDEX, "start",     "Начальная", createEffectStart,     true,  false },
-    { 1,                     "run",       "Бег",       createEffectRun,       true,  false },
-    { 2,                     "pixiedust", "Пыльца",    createEffectPixieDust, true,  false },
-    { 3,                     "sparkr",    "Вспышки",   createEffectSparkr,    true,  false },
-    { 4,                     "randcyc",   "Мерцание",  createEffectRandCyc,   true,  false },
-    { 5,                     "stars",     "Звёзды",    createEffectStars,     false, false },
-    { 6,                     "spread",    "Полосы",    createEffectSpread,    false, false },
-    { 7,                     "fly",       "Полёт",     createEffectFly,       false, false },
-    { 8,                     "pulse",     "Пульс",     createEffectPulse,     false, false },
-    { 9,                     "static",    "Статика",   createEffectStatic,    false, false },
+    { ANIMATION_START_INDEX, "start",     "Начальная", createEffectStart,     false },
+    { 1,                     "run",       "Бег",       createEffectRun,       false },
+    { 2,                     "pixiedust", "Пыльца",    createEffectPixieDust, false },
+    { 3,                     "sparkr",    "Вспышки",   createEffectSparkr,    false },
+    { 4,                     "randcyc",   "Мерцание",  createEffectRandCyc,   false },
+    { 5,                     "stars",     "Звёзды",    createEffectStars,     false },
+    { 6,                     "spread",    "Полосы",    createEffectSpread,    false },
+    { 7,                     "fly",       "Полёт",     createEffectFly,       false },
+    { 8,                     "pulse",     "Пульс",     createEffectPulse,     false },
+    { 9,                     "static",    "Статика",   createEffectStatic,    false },
 #if SUPPORT_MAP_EFFECTS
-    { 10,                    "rings",     "Кольца",    createEffectRings,     false, true },
-    { 11,                    "wave",      "Волна",     createEffectWave,      false, true },
-    { 12,                    "spin",      "Вращение",  createEffectSpin,      false, true },
-    { 13,                    "rise",      "Подъём",    createEffectRise,      false, true },
+    { 10,                    "rings",     "Кольца",    createEffectRings,     true },
+    { 11,                    "wave",      "Волна",     createEffectWave,      true },
+    { 12,                    "spin",      "Вращение",  createEffectSpin,      true },
+    { 13,                    "rise",      "Подъём",    createEffectRise,      true },
 #endif
-    { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false, false },
-    { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false, false },
-    { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false, false },
-    { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false, false },
+    { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false },
+    { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false },
+    { ANIMATION_OTA_INDEX,   "ota",       "OTA",       createEffectOTA,       false },
+    { ANIMATION_MAP_INDEX,   "map",       "Карта",     createEffectMap,       false },
 #if SUPPORT_MAP_EFFECTS
-    { ANIMATION_MAPTEST_INDEX, "maptest", "Проверка карты", createEffectMapTest, false, true },
+    { ANIMATION_MAPTEST_INDEX, "maptest", "Проверка карты", createEffectMapTest, true },
     // the picture itself is a color per LED and needs no positions, but nobody can paint it without them
-    { ANIMATION_PAINT_INDEX, "paint",     "Рисование", createEffectPaint,     false, true },
+    { ANIMATION_PAINT_INDEX, "paint",     "Рисование", createEffectPaint,     true },
 #endif
-    { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false, false },
+    { ANIMATION_OFF_INDEX,   "off",       "Выкл",      createEffectOff,       false },
 };
 
 const int EFFECT_COUNT = sizeof(EFFECTS) / sizeof(EFFECTS[0]);

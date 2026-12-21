@@ -21,11 +21,9 @@ public:
     // false while the engine has no buffers: the allocation at start or in reconfigure() failed
     bool ready() const { return initialized; }
 
-    // starts the effect with the given palette; the previous effect keeps running and fades out over TRANSITION_MS
+    // starts the effect with the given palette; the previous effect keeps running and fades out over TRANSITION_MS.
+    // The only way to change the palette, too: the same effect is started anew with it, so the colors never jump.
     void select(int effectId, int palInd);
-
-    // changes the palette of the running effect, restarting it with a crossfade if the effect requires that
-    void setPalette(int palInd);
 
     // renders one frame once FRAME_MS has elapsed since the previous one; nothing while the mapping mode is on
     void run();

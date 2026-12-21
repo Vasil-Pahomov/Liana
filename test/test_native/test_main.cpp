@@ -2023,9 +2023,8 @@ void test_sweep_rise_every_ring_keeps_its_color_all_the_way_up() {
     }
 }
 
-void test_sweep_rise_takes_a_new_palette_in_its_stride() {
-    // the palette may be replaced under the running effect: by a longer one, a shorter one, one without a
-    // colour for a ring
+void test_sweep_rise_draws_with_any_palette() {
+    // whatever the number of the ring: a long palette, a short one, one without a colour for a ring
     const int n = 64;
     int field[n];
     for (int i = 0; i < n; i++) field[i] = i * (2 * 65535 / (n - 1));
@@ -2175,7 +2174,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_sweep_rise_rings_climb_and_keep_their_colour);
     RUN_TEST(test_sweep_rise_ring_is_brightest_in_its_middle);
     RUN_TEST(test_sweep_rise_every_ring_keeps_its_color_all_the_way_up);
-    RUN_TEST(test_sweep_rise_takes_a_new_palette_in_its_stride);
+    RUN_TEST(test_sweep_rise_draws_with_any_palette);
     RUN_TEST(test_paint_message_sets_the_colors_of_its_leds);
     RUN_TEST(test_paint_message_of_another_form_is_refused);
     return UNITY_END();

@@ -45,8 +45,6 @@ public:
 
     // binds the effect to the slot buffers; called once before setUp()
     void attach(const EffectContext& ctx);
-    // the palette may be swapped while running (unless EffectInfo::restartOnPaletteChange)
-    void setPalette(Palette* p) { palette = p; }
 
     virtual void setUp() = 0;
     virtual void run() = 0;
@@ -128,7 +126,6 @@ struct EffectInfo {
     const char* name;            // short technical name
     const char* title;           // label shown in the UI
     EffectFactory create;
-    bool restartOnPaletteChange; // true: a palette change restarts the effect (with a crossfade)
     // true: the effect draws by the positions of the LEDs and can be selected only while the engine has them
     // from a stored LED map (Player::available()), so setUp() and run() always see geo->mapped. Even then the
     // garland may have no width, depth or height (xMin == xMax, yMin == yMax, zMax == 0: all the LEDs on one

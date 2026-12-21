@@ -540,8 +540,7 @@ void Player::pickNext()
         if (next >= 0) {
             Serial.print(F("pal->")); Serial.print(next);
             paletteInd = next;
-            anim.setPalette(paletteInd);
-            notify();
+            apply();
         }
     }
     Serial.println();
