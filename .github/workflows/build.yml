@@ -46,3 +46,37 @@ jobs:
       - run: pip install platformio
       - run: pio test -e native
       - run: python tools/gen_brightness.py
+
+  # A tag v* (git tag v2.0 && git push origin v2.0) publishes a release with the NodeMCU firmware and the
+  # LittleFS image, under the names the README links to through releases/latest/download/. It runs once
+  # every other job of this push has passed. A release made beforehand in the GitHub UI for the same tag
+  # gets the files attached, replacing files of the same name.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [firmware, button-variant, host-tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio
+      - run: pio run -e nodemcuv2
+      - run: pio run -e nodemcuv2 -t buildfs
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          files=".pio/build/nodemcuv2/firmware.bin .pio/build/nodemcuv2/littlefs.bin"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" $files --clobber
+          else
+            gh release create "$tag" $files --title "$tag" --generate-notes --latest
+          fi

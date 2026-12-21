@@ -25,6 +25,7 @@
 1. Параметры конкретного устройства (пароль и адрес для OTA-загрузки, кнопка и индикаторный светодиод, пин ленты, имя точки доступа, часовой пояс) задаются в файле `platformio_local.ini`, который не хранится в репозитории. Скопируйте `platformio_local.ini.example` и поправьте под себя; список флагов есть в `src/config.h`.
 1. Не забудьте при прошивке также загрузить образ файловой системы LittleFS (выполнить задачу "Upload Filesystem Image")
 1. Логика без привязки к железу (цвета, палитры, маски, выбор эффекта) покрыта тестами на хосте: `pio test -e native`.
+1. Релиз с готовыми файлами для раздела "Как быстро запустить" выпускается тегом: `git tag v2.0 && git push origin v2.0`. GitHub Actions собирает прошивку и образ LittleFS для NodeMCU (`nodemcuv2`, настройки по умолчанию, без `platformio_local.ini`) и выкладывает их в релиз под именами `firmware.bin` и `littlefs.bin`, если все проверки прошли.
 
 ## Управление модулем
 Сейчас после подачи питания модуль начинает проигрывать эффекты в случайном порядке со сменой каждые 30 секунд (интервал задаётся на странице "Лента", 5..3600 секунд). В web-интерфейсе можно вручную переключать анимации и палитры, а также включать и выключать ленту.
@@ -78,6 +79,7 @@ Be sure you use appropriate power source; most of ESP8266 board have voltage sta
 1. Device-specific settings (OTA password and upload address, button and indicator LED, strip pin, access point name, time zone) go to `platformio_local.ini`, which is not committed. Copy `platformio_local.ini.example` and adjust it; the flags are listed in `src/config.h`.
 1. Don't forget to upload the LittleFS image (Run task "Upload Filesystem Image")
 1. The hardware-independent logic (colors, palettes, masks, effect choice) has host-side tests: `pio test -e native`.
+1. A release with the ready-made files for the quick start is published by a tag: `git tag v2.0 && git push origin v2.0`. GitHub Actions builds the firmware and the LittleFS image for NodeMCU (`nodemcuv2`, default settings, no `platformio_local.ini`) and attaches them to the release as `firmware.bin` and `littlefs.bin` once all checks have passed.
 
 ## Controlling the unit
 Currently, when unit is powered on, it starts to play animations in random order, changing every 30 seconds (the interval is set on the "Strip" settings page, 5..3600 seconds). With web browser, you can control animations and palettes manually. Also you can switch the strip on and off.
