@@ -4,9 +4,8 @@
 // The model is a body of revolution about the axis of the map. Everything below is in its units: the model is
 // 1 high, z goes from 0 at the foot to 1 at the top, x and y are 0 on the axis; x grows to the right of a viewer
 // at the front and y away from that viewer, as in the map.
-// The paint lies on the surface: in a texture (azimuth across, height up) for the screen, and on every LED for the
-// garland. A LED belongs to the point of the surface at its height and azimuth, however deep in the branches it
-// sits, and is drawn there. The brush treats the texture and the LEDs alike.
+// Only the LEDs are painted. A LED belongs to the point of the surface at its height and azimuth, however deep in the
+// branches it sits, and is drawn there; the surface between the LEDs takes its color from the nearest of them.
 
 const WS_URL = 'ws://' + location.hostname + ':81/';
 const INFO_MS = 5000;        // the state is asked for this often; at night that also keeps the picture on the garland
@@ -18,6 +17,9 @@ const PAINT_RECORD_SIZE = 5;
 const BRUSH_RADIUS = 0.05;   // the brush is 10% of the height of the model across
 const BRUSH_CORE = 0.5;      // part of the radius where the paint replaces what was there; farther out they mix
 
+const TURN_SPEED = 90;       // degrees a second: an arrow held down turns the model faster and faster up to this...
+const TURN_RAMP = 1;         // ...in this many seconds
+
 const PALETTE = [
 	['#FF0000', 'Красный'], ['#FF5000', 'Оранжевый'], ['#FFA000', 'Янтарный'], ['#FFFF00', 'Жёлтый'],
 	['#80FF00', 'Салатовый'], ['#00FF00', 'Зелёный'], ['#00FF80', 'Мятный'], ['#00FFFF', 'Голубой'],
@@ -27,8 +29,8 @@ const PALETTE = [
 
 const ROWS = 128;            // the radius of the model is tabulated at ROWS + 1 heights
 const COLS = 64;             // sides of the mesh
-const TEX_W = 512;           // the texture with the paint; both sizes are powers of two, it wraps round the model
-const TEX_H = 256;
+const TEX_W = 64;            // the texture with the paint; both sizes are powers of two, it wraps round the model
+const TEX_H = 64;
 
 function byId(id) { return document.getElementById(id); }
 
@@ -189,14 +191,14 @@ function buildModel(map) {
 		widest = Math.max(widest, radius[j]);
 	}
 
-	const built = {count: map.count, radius: radius, widest: widest, leds: new Float32Array(3 * map.count)};
+	const built = {count: map.count, radius: radius, widest: widest,
+		leds: new Float32Array(3 * map.count), normals: new Float32Array(3 * map.count)};
 	for (let i = 0; i < map.count; i++) {
 		const z = clamp((map.pos[3 * i + 2] - foot) / unit, 0, 1);
 		const az = Math.atan2(map.pos[3 * i + 1], map.pos[3 * i]);
 		const r = radiusAt(built, z);
-		built.leds[3 * i] = r * Math.cos(az);
-		built.leds[3 * i + 1] = r * Math.sin(az);
-		built.leds[3 * i + 2] = z;
+		built.leds.set([r * Math.cos(az), r * Math.sin(az), z], 3 * i);
+		built.normals.set(normalAt(built, z, az), 3 * i);
 	}
 	return built;
 }
@@ -207,25 +209,33 @@ function radiusAt(m, z) {
 	return m.radius[j] + (m.radius[j + 1] - m.radius[j]) * (at - j);
 }
 
+// the direction out of the surface at a height and an azimuth
+function normalAt(m, z, az) {
+	const low = Math.max(0, z - 1 / ROWS), high = Math.min(1, z + 1 / ROWS);
+	const slope = (radiusAt(m, high) - radiusAt(m, low)) / (high - low);
+	const n = 1 / Math.hypot(1, slope);
+	return [n * Math.cos(az), n * Math.sin(az), -n * slope];
+}
+
 // ---------- the view ----------
 
-const view = {yaw: 0, pitch: 12 * Math.PI / 180, width: 1, height: 1}; // yaw 0: from the front; size in CSS pixels
-const PITCH_MIN = -15 * Math.PI / 180;
-const PITCH_MAX = 80 * Math.PI / 180;
+// The model is seen from the middle of its height. turn: degrees from -180 to 180, 0 is the front, and the near side
+// goes to the right as it grows; size in CSS pixels.
+const view = {turn: 0, width: 1, height: 1};
 
 // the eye, the directions of the screen and the focal length (pixels) for the model in the view
 function camera(m) {
 	const reach = Math.hypot(0.5, m.widest);
 	const distance = 4 * reach;
-	const az = view.yaw - Math.PI / 2;
-	const ca = Math.cos(az), sa = Math.sin(az), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+	const az = -Math.PI / 2 - view.turn * Math.PI / 180;
+	const ca = Math.cos(az), sa = Math.sin(az);
 	return {
 		reach: reach,
 		distance: distance,
-		eye: [distance * cp * ca, distance * cp * sa, 0.5 + distance * sp],
-		forward: [-cp * ca, -cp * sa, -sp],
+		eye: [distance * ca, distance * sa, 0.5],
+		forward: [-ca, -sa, 0],
 		right: [-sa, ca, 0],
-		up: [-sp * ca, -sp * sa, cp],
+		up: [0, 0, 1],
 		focal: distance * Math.min(view.width / 2 / (1.12 * m.widest), view.height / 2 / (1.06 * reach))
 	};
 }
@@ -260,22 +270,14 @@ function pick(m, x, y) {
 
 let model = null;
 let leds = new Uint8Array(0);                          // the picture: r, g, b of every LED
-const texture = new Uint8Array(4 * TEX_W * TEX_H);     // and the same paint on the surface: r, g, b, - of a texel
-let textureFrom = 0, textureTo = TEX_H;                // rows that the graphics card has not got yet
 
-// The stroke that is being painted, from the touch of the brush to its lift. A place takes the paint of a stroke
-// once, as much as the middle of the brush has come near it: however slowly or often it goes over the same place,
-// a stroke keeps its soft edge. So the mix is always made of the colors before the stroke and its cover.
+// The stroke that is being painted, from the touch of the brush to its lift. A LED takes the paint of a stroke once,
+// as much as the middle of the brush has come near it: however slowly or often it goes over the same place, a
+// stroke keeps its soft edge. So the mix is always made of the colors before the stroke and its cover.
 let stroke = null;
 
 function beginStroke(color) {
-	stroke = {
-		color: color,
-		texture: texture.slice(),
-		textureCover: new Float32Array(TEX_W * TEX_H),
-		leds: leds.slice(),
-		ledCover: new Float32Array(leds.length / 3)
-	};
+	stroke = {color: color, leds: leds.slice(), cover: new Float32Array(leds.length / 3)};
 }
 
 // how much of the paint the brush leaves at a distance from its middle, given squared: 1 is nothing but paint
@@ -291,87 +293,75 @@ function mix(before, color, cover) { return Math.round(before + (color - before)
 
 // the brush at a point of the surface
 function dab(point) {
-	const R2 = BRUSH_RADIUS * BRUSH_RADIUS;
 	const color = stroke.color;
-
 	for (let i = 0; i < model.count; i++) {
 		const dx = model.leds[3 * i] - point[0], dy = model.leds[3 * i + 1] - point[1], dz = model.leds[3 * i + 2] - point[2];
-		const d2 = dx * dx + dy * dy + dz * dz;
-		if (d2 >= R2) continue;
-		const cover = brushCover(d2);
-		if (cover <= stroke.ledCover[i]) continue;
-		stroke.ledCover[i] = cover;
+		const cover = brushCover(dx * dx + dy * dy + dz * dz);
+		if (cover <= stroke.cover[i]) continue;
+		stroke.cover[i] = cover;
 		for (let c = 0; c < 3; c++) leds[3 * i + c] = mix(stroke.leds[3 * i + c], color[c], cover);
 		markLed(i);
 	}
-
-	const pr = Math.hypot(point[0], point[1]);
-	const pu = Math.atan2(point[1], point[0]) / (2 * Math.PI) * TEX_W;
-	const from = Math.max(0, Math.ceil((point[2] - BRUSH_RADIUS) * TEX_H - 0.5));
-	const to = Math.min(TEX_H - 1, Math.floor((point[2] + BRUSH_RADIUS) * TEX_H - 0.5));
-	for (let j = from; j <= to; j++) {
-		const z = (j + 0.5) / TEX_H;
-		const r = radiusAt(model, z);
-		const flat = r * r + pr * pr + (z - point[2]) * (z - point[2]); // d2 = flat - around * cos(angle between)
-		const around = 2 * r * pr;
-		if (flat - around >= R2) continue;
-		let reach = TEX_W / 2; // columns to either side
-		if (flat + around > R2) reach = Math.acos(clamp((flat - R2) / around, -1, 1)) / (2 * Math.PI) * TEX_W;
-		const first = Math.ceil(pu - reach - 0.5);
-		const last = Math.min(Math.floor(pu + reach - 0.5), first + TEX_W - 1);
-		for (let i = first; i <= last; i++) {
-			const at = j * TEX_W + ((i % TEX_W) + TEX_W) % TEX_W;
-			const cover = brushCover(Math.max(0, flat - around * Math.cos((i + 0.5 - pu) / TEX_W * 2 * Math.PI)));
-			if (cover <= stroke.textureCover[at]) continue;
-			stroke.textureCover[at] = cover;
-			for (let c = 0; c < 3; c++) texture[4 * at + c] = mix(stroke.texture[4 * at + c], color[c], cover);
-		}
-	}
-	textureFrom = Math.min(textureFrom, from);
-	textureTo = Math.max(textureTo, to + 1);
 }
 
-// Paints the surface by the colors of the LEDs: the unit keeps only those. Every place gets the mean of the LEDs,
-// the nearest ones counting most; worked out on a coarse grid and spread evenly between its nodes.
-function paintByLeds() {
-	const W = 64, H = 48;
-	const near = 0.02 * 0.02;
-	texture.fill(0);
-	textureFrom = 0;
-	textureTo = TEX_H;
-	if (!leds.some(function(v) { return v !== 0; })) return;
+// The paint of the surface is worked out from the colors of the LEDs and nothing else, for that is all the unit keeps:
+// a picture looks the same while it is painted and when the page is opened again. Every texel has the mean of all the
+// LEDs, the nearest ones counting most.
+const texture = new Uint8ClampedArray(4 * TEX_W * TEX_H); // r, g, b, - of a texel
+let surface = null; // of the texels: places, sums of the weights of all the LEDs, weights of one, exact colors; the picture shown
 
-	const grid = new Float32Array(3 * W * (H + 1));
-	for (let j = 0; j <= H; j++) {
-		const r = radiusAt(model, j / H);
-		for (let i = 0; i < W; i++) {
-			const x = r * Math.cos(i / W * 2 * Math.PI), y = r * Math.sin(i / W * 2 * Math.PI);
-			let sum = 0, red = 0, green = 0, blue = 0;
-			for (let n = 0; n < model.count; n++) {
-				const dx = model.leds[3 * n] - x, dy = model.leds[3 * n + 1] - y, dz = model.leds[3 * n + 2] - j / H;
-				const d = dx * dx + dy * dy + dz * dz + near;
-				const w = 1 / (d * d);
-				sum += w;
-				red += w * leds[3 * n];
-				green += w * leds[3 * n + 1];
-				blue += w * leds[3 * n + 2];
-			}
-			const at = 3 * (j * W + i);
-			grid[at] = red / sum;
-			grid[at + 1] = green / sum;
-			grid[at + 2] = blue / sum;
+// how much a LED counts in each of the texels; the array is the same for every call
+function weightsOf(led) {
+	const places = surface.places, one = surface.one;
+	const x = model.leds[3 * led], y = model.leds[3 * led + 1], z = model.leds[3 * led + 2];
+	for (let t = 0; t < one.length; t++) {
+		const dx = places[3 * t] - x, dy = places[3 * t + 1] - y, dz = places[3 * t + 2] - z;
+		const d = dx * dx + dy * dy + dz * dz + 0.02 * 0.02;
+		one[t] = 1 / (d * d);
+	}
+	return one;
+}
+
+// the surface of a new model, with no paint
+function setUpSurface() {
+	const texels = TEX_W * TEX_H;
+	const places = new Float64Array(3 * texels), all = new Float64Array(texels);
+	for (let t = 0; t < texels; t++) {
+		const az = (t % TEX_W + 0.5) / TEX_W * 2 * Math.PI, z = (Math.floor(t / TEX_W) + 0.5) / TEX_H;
+		const r = radiusAt(model, z);
+		places[3 * t] = r * Math.cos(az);
+		places[3 * t + 1] = r * Math.sin(az);
+		places[3 * t + 2] = z;
+	}
+	surface = {places: places, all: all, one: new Float64Array(texels), colors: new Float64Array(3 * texels),
+		leds: new Uint8Array(3 * model.count)};
+	for (let i = 0; i < model.count; i++) {
+		const one = weightsOf(i);
+		for (let t = 0; t < texels; t++) all[t] += one[t];
+	}
+}
+
+// brings the surface up to the colors of the LEDs; only those that have changed cost time
+function paintSurface() {
+	const all = surface.all, colors = surface.colors, pixels = texture, texels = all.length;
+	for (let i = 0; i < model.count; i++) {
+		const r = leds[3 * i] - surface.leds[3 * i];
+		const g = leds[3 * i + 1] - surface.leds[3 * i + 1];
+		const b = leds[3 * i + 2] - surface.leds[3 * i + 2];
+		if (r === 0 && g === 0 && b === 0) continue;
+		const one = weightsOf(i);
+		for (let t = 0; t < texels; t++) {
+			const share = one[t] / all[t];
+			colors[3 * t] += share * r;
+			colors[3 * t + 1] += share * g;
+			colors[3 * t + 2] += share * b;
 		}
 	}
-	for (let j = 0; j < TEX_H; j++) {
-		const y = (j + 0.5) / TEX_H * H, y0 = Math.floor(y), ty = y - y0;
-		for (let i = 0; i < TEX_W; i++) {
-			const x = (i + 0.5) / TEX_W * W, x0 = Math.floor(x), tx = x - x0, x1 = (x0 + 1) % W;
-			for (let c = 0; c < 3; c++) {
-				const low = grid[3 * (y0 * W + x0) + c] * (1 - tx) + grid[3 * (y0 * W + x1) + c] * tx;
-				const high = grid[3 * ((y0 + 1) * W + x0) + c] * (1 - tx) + grid[3 * ((y0 + 1) * W + x1) + c] * tx;
-				texture[4 * (j * TEX_W + i) + c] = low * (1 - ty) + high * ty;
-			}
-		}
+	surface.leds.set(leds);
+	for (let t = 0; t < texels; t++) {
+		pixels[4 * t] = colors[3 * t];
+		pixels[4 * t + 1] = colors[3 * t + 1];
+		pixels[4 * t + 2] = colors[3 * t + 2];
 	}
 }
 
@@ -393,6 +383,7 @@ void main() {
 }`;
 
 // Paint shines by itself, as the LEDs do, with a little of the light to keep the shape visible. Black is bare tree.
+// Half of what is behind shows through.
 const BODY_FRAGMENT = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -411,18 +402,23 @@ void main() {
 	float amount = max(paint.r, max(paint.g, paint.b));
 	vec3 color = vec3(0.21, 0.28, 0.23) * (0.35 + 0.65 * light) * (1.0 - amount) + paint * (0.7 + 0.3 * light);
 	float ring = uBrush.w > 0.0 ? 1.0 - smoothstep(0.001, 0.003, abs(distance(vPosition, uBrush.xyz) - uBrush.w)) : 0.0;
-	gl_FragColor = vec4(mix(color, vec3(1.0), 0.7 * ring), 1.0);
+	gl_FragColor = vec4(mix(color, vec3(1.0), 0.7 * ring), 0.5 + 0.4 * ring);
 }`;
 
+// uSide: 1 for the LEDs on the side of the viewer, -1 for those on the far side; the others are put out of the view
 const LED_VERTEX = `
 attribute vec3 aPosition;
+attribute vec3 aNormal;
 attribute vec4 aColor;
 uniform mat4 uView;
+uniform vec3 uEye;
+uniform float uSide;
 uniform float uSize;
 varying vec3 vColor;
 void main() {
 	vColor = aColor.rgb;
-	gl_Position = uView * vec4(aPosition, 1.0);
+	bool here = dot(aNormal, uEye - aPosition) * uSide > 0.0;
+	gl_Position = here ? uView * vec4(aPosition, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 	gl_PointSize = uSize / gl_Position.w;
 }`;
 
@@ -441,7 +437,7 @@ void main() {
 let gl = null;
 let body = null, beads = null;  // what is on the graphics card: programs and buffers of the surface and of the LEDs
 let paintTexture = null;
-let ledsChanged = true;         // the colors of the LEDs there are not the latest
+let ledsChanged = true;         // the colors there are not the latest
 let brushAt = null;             // where the ring of the brush is shown
 let frameAsked = false;
 
@@ -457,7 +453,7 @@ function program(vertex, fragment) {
 	gl.linkProgram(p);
 	const it = {program: p};
 	['aPosition', 'aNormal', 'aPlace', 'aColor'].forEach(function(n) { it[n] = gl.getAttribLocation(p, n); });
-	['uView', 'uPaint', 'uLight', 'uBrush', 'uSize'].forEach(function(n) { it[n] = gl.getUniformLocation(p, n); });
+	['uView', 'uPaint', 'uLight', 'uBrush', 'uEye', 'uSide', 'uSize'].forEach(function(n) { it[n] = gl.getUniformLocation(p, n); });
 	return it;
 }
 
@@ -479,42 +475,28 @@ function setUpGl() {
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-	gl.enable(gl.DEPTH_TEST);
+	gl.enable(gl.CULL_FACE);
+	gl.enable(gl.BLEND);
 	gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 	gl.clearColor(0, 0, 0, 1);
-	textureFrom = 0;
-	textureTo = TEX_H;
 	if (model !== null) setUpMesh();
 }
 
-// the surface of the model and the places of the LEDs
+// the surface of the model, open at the foot, and the places of the LEDs
 function setUpMesh() {
 	const points = [], normals = [], places = [], triangles = [];
-	function add(x, y, z, nx, ny, nz, u, v) {
-		points.push(x, y, z);
-		normals.push(nx, ny, nz);
-		places.push(u, v);
-		return points.length / 3 - 1;
-	}
 	for (let j = 0; j <= ROWS; j++) {
-		const below = Math.max(0, j - 1), above = Math.min(ROWS, j + 1);
-		const slope = (model.radius[above] - model.radius[below]) * ROWS / (above - below);
-		const n = 1 / Math.hypot(1, slope);
 		for (let i = 0; i <= COLS; i++) {
 			const a = i / COLS * 2 * Math.PI;
-			const at = add(model.radius[j] * Math.cos(a), model.radius[j] * Math.sin(a), j / ROWS,
-				n * Math.cos(a), n * Math.sin(a), -n * slope, i / COLS, j / ROWS);
+			const at = points.length / 3;
+			points.push(model.radius[j] * Math.cos(a), model.radius[j] * Math.sin(a), j / ROWS);
+			normals.push(...normalAt(model, j / ROWS, a));
+			places.push(i / COLS, j / ROWS);
 			if (j < ROWS && i < COLS) {
 				const over = at + COLS + 1;
 				triangles.push(at, at + 1, over, at + 1, over + 1, over);
 			}
 		}
-	}
-	for (let i = 0; i < COLS; i++) { // the foot
-		const a = i / COLS * 2 * Math.PI, b = (i + 1) / COLS * 2 * Math.PI, r = model.radius[0];
-		triangles.push(add(0, 0, 0, 0, 0, -1, (i + 0.5) / COLS, 0),
-			add(r * Math.cos(b), r * Math.sin(b), 0, 0, 0, -1, (i + 1) / COLS, 0),
-			add(r * Math.cos(a), r * Math.sin(a), 0, 0, 0, -1, i / COLS, 0));
 	}
 	body.points = buffer(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
 	body.normals = buffer(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
@@ -522,13 +504,8 @@ function setUpMesh() {
 	body.triangles = buffer(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
 	body.count = triangles.length;
 
-	const lifted = model.leds.slice(); // off the surface, or half of every bead would be under it
-	for (let i = 0; i < model.count; i++) {
-		const r = Math.hypot(lifted[3 * i], lifted[3 * i + 1]) || 1;
-		lifted[3 * i] += 0.006 * lifted[3 * i] / r;
-		lifted[3 * i + 1] += 0.006 * lifted[3 * i + 1] / r;
-	}
-	beads.points = buffer(gl.ARRAY_BUFFER, lifted, gl.STATIC_DRAW);
+	beads.points = buffer(gl.ARRAY_BUFFER, model.leds, gl.STATIC_DRAW);
+	beads.normals = buffer(gl.ARRAY_BUFFER, model.normals, gl.STATIC_DRAW);
 	beads.colors = buffer(gl.ARRAY_BUFFER, new Uint8Array(4 * model.count), gl.DYNAMIC_DRAW);
 	let area = 0;
 	for (let j = 0; j < ROWS; j++) area += 2 * Math.PI * model.radius[j] / ROWS;
@@ -561,22 +538,18 @@ function draw() {
 		canvas.height = h;
 	}
 	gl.viewport(0, 0, w, h);
-	gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+	gl.clear(gl.COLOR_BUFFER_BIT);
 	if (model === null) return;
 
-	if (textureFrom < textureTo) {
-		gl.bindTexture(gl.TEXTURE_2D, paintTexture);
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, textureFrom, TEX_W, textureTo - textureFrom, gl.RGBA, gl.UNSIGNED_BYTE,
-			texture.subarray(4 * TEX_W * textureFrom, 4 * TEX_W * textureTo));
-		textureFrom = TEX_H;
-		textureTo = 0;
-	}
 	if (ledsChanged) {
 		ledsChanged = false;
 		const colors = new Uint8Array(4 * model.count);
 		for (let i = 0; i < model.count; i++) for (let c = 0; c < 3; c++) colors[4 * i + c] = leds[3 * i + c];
 		gl.bindBuffer(gl.ARRAY_BUFFER, beads.colors);
 		gl.bufferSubData(gl.ARRAY_BUFFER, 0, colors);
+		paintSurface();
+		gl.bindTexture(gl.TEXTURE_2D, paintTexture);
+		gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEX_W, TEX_H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(texture.buffer));
 	}
 
 	const cam = camera(model);
@@ -597,7 +570,17 @@ function draw() {
 		matrix[12 + r] = shift;
 	});
 
-	gl.disable(gl.BLEND);
+	// The model is seen through, so it is drawn from the back to the front: the inside of the far wall, the LEDs there,
+	// the near wall and its LEDs.
+	drawBody(cam, matrix, gl.FRONT);
+	drawBeads(cam, matrix, -1, dense);
+	drawBody(cam, matrix, gl.BACK);
+	drawBeads(cam, matrix, 1, dense);
+}
+
+// the surface without the side that is `hidden`
+function drawBody(cam, matrix, hidden) {
+	gl.cullFace(hidden);
 	gl.useProgram(body.program);
 	gl.uniformMatrix4fv(body.uView, false, matrix);
 	// from the side of the viewer, above the left shoulder
@@ -613,15 +596,20 @@ function draw() {
 	gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, body.triangles);
 	gl.drawElements(gl.TRIANGLES, body.count, gl.UNSIGNED_SHORT, 0);
 	[body.aPosition, body.aNormal, body.aPlace].forEach(function(l) { gl.disableVertexAttribArray(l); });
+}
 
-	gl.enable(gl.BLEND);
+// the LEDs of one side, see LED_VERTEX
+function drawBeads(cam, matrix, side, dense) {
 	gl.useProgram(beads.program);
 	gl.uniformMatrix4fv(beads.uView, false, matrix);
+	gl.uniform3fv(beads.uEye, cam.eye);
+	gl.uniform1f(beads.uSide, side);
 	gl.uniform1f(beads.uSize, beads.size * cam.focal * dense);
 	attribute(beads.aPosition, beads.points, 3, gl.FLOAT, false);
+	attribute(beads.aNormal, beads.normals, 3, gl.FLOAT, false);
 	attribute(beads.aColor, beads.colors, 4, gl.UNSIGNED_BYTE, true);
 	gl.drawArrays(gl.POINTS, 0, model.count);
-	[beads.aPosition, beads.aColor].forEach(function(l) { gl.disableVertexAttribArray(l); });
+	[beads.aPosition, beads.aNormal, beads.aColor].forEach(function(l) { gl.disableVertexAttribArray(l); });
 }
 
 // ---------- the unit ----------
@@ -696,7 +684,7 @@ function sync() {
 		if (!map) throw new Error('not a map');
 		model = buildModel(map);
 		leds = new Uint8Array(3 * model.count);
-		paintByLeds();
+		setUpSurface();
 		if (!gl.isContextLost()) setUpMesh();
 	})).then(function() {
 		return turn === syncTurn ? fetchBytes('/api/paint') : null;
@@ -704,12 +692,8 @@ function sync() {
 		if (turn !== syncTurn) return;
 		const picture = new Uint8Array(bytes || 3 * model.count);
 		if (picture.length !== leds.length) throw new Error('picture of ' + picture.length + ' bytes');
-		// the same picture stays as it was painted: the unit does not know what is between the LEDs
-		if (picture.some(function(v, i) { return v !== leds[i]; })) {
-			leds.set(picture);
-			paintByLeds();
-			ledsChanged = true;
-		}
+		leds.set(picture);
+		ledsChanged = true;
 		ready = true;
 		failure = '';
 		refresh();
@@ -821,10 +805,10 @@ function loadCatalog() {
 
 // ---------- the hand ----------
 
-let painting = true;         // the mode: the brush, or turning the model
 let brushColor = [255, 0, 0];
 let pointer = null;          // id of the pointer (finger, mouse) that is down on the model
-let lastX = 0, lastY = 0;
+let lastX = 0, lastY = 0;    // where the pointer was last seen on the model
+let arrow = null;            // the arrow button that is held down: {pointer: its id}
 
 function place(e) {
 	const box = gl.canvas.getBoundingClientRect();
@@ -844,38 +828,26 @@ function paintTo(x, y) {
 
 function onDown(e) {
 	if (pointer !== null || model === null || (e.pointerType === 'mouse' && e.button !== 0)) return;
-	if (painting && !canPaint()) return;
+	if (!canPaint()) return;
 	pointer = e.pointerId;
 	try { gl.canvas.setPointerCapture(pointer); } catch (err) { /* the pointer is gone already */ }
 	e.preventDefault();
 	const at = place(e);
 	lastX = at[0];
 	lastY = at[1];
-	if (painting) {
-		beginStroke(brushColor);
-		paintTo(lastX, lastY);
-	}
+	beginStroke(brushColor);
+	paintTo(lastX, lastY);
 	redraw();
 }
 
 function onMove(e) {
 	const at = place(e);
 	if (pointer === null) {
-		// a mouse shows where the brush would go
-		if (e.pointerType === 'mouse' && painting) {
-			brushAt = canPaint() ? pick(model, at[0], at[1]) : null;
-			redraw();
-		}
-		return;
-	}
-	if (e.pointerId !== pointer || model === null) return;
-	if (!painting) {
-		// the near side follows the finger; half a turn across the view
-		const turn = Math.PI / Math.min(view.width, view.height);
-		view.yaw -= (at[0] - lastX) * turn;
-		view.pitch = clamp(view.pitch + (at[1] - lastY) * turn, PITCH_MIN, PITCH_MAX);
-	} else if (stroke !== null) {
-		paintTo(at[0], at[1]);
+		if (e.pointerType !== 'mouse') return;
+		brushAt = canPaint() ? pick(model, at[0], at[1]) : null; // a mouse shows where the brush would go
+	} else {
+		if (e.pointerId !== pointer || model === null) return;
+		if (stroke !== null) paintTo(at[0], at[1]);
 	}
 	lastX = at[0];
 	lastY = at[1];
@@ -890,14 +862,38 @@ function onUp(e) {
 	redraw();
 }
 
-function setMode(paint) {
-	painting = paint;
-	stroke = null;
-	brushAt = null;
-	byId('paint').setAttribute('aria-pressed', paint);
-	byId('turn').setAttribute('aria-pressed', !paint);
-	byId('scene').className = paint ? '' : 'turn';
+function turnTo(degrees) {
+	view.turn = degrees > 180 ? degrees - 360 : degrees < -180 ? degrees + 360 : degrees;
+	byId('angle').value = view.turn;
+	// the model moves under a brush that stays where it is
+	if (stroke !== null) paintTo(lastX, lastY);
+	else if (brushAt !== null) brushAt = pick(model, lastX, lastY);
 	redraw();
+}
+
+// how far a held arrow has turned the model in t seconds
+function turnedIn(t) {
+	return t < TURN_RAMP ? TURN_SPEED * t * t / (2 * TURN_RAMP) : TURN_SPEED * (t - TURN_RAMP / 2);
+}
+
+function onArrowDown(e, way) {
+	if (arrow !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+	const held = arrow = {pointer: e.pointerId};
+	try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is gone already */ }
+	const since = performance.now();
+	let done = 0;
+	function step(now) {
+		if (arrow !== held) return;
+		const turned = turnedIn(Math.max(0, now - since) / 1000);
+		turnTo(view.turn + way * (turned - done));
+		done = turned;
+		window.requestAnimationFrame(step);
+	}
+	window.requestAnimationFrame(step);
+}
+
+function onArrowUp(e) {
+	if (arrow !== null && e.pointerId === arrow.pointer) arrow = null;
 }
 
 function pickColor(button, hex) {
@@ -911,7 +907,6 @@ function clearPicture() {
 	unsent.clear();
 	leds.fill(0);
 	ledsChanged = true;
-	paintByLeds();
 	send({cmd: 'paint', op: 'clear'});
 	redraw();
 }
@@ -924,20 +919,22 @@ function start() {
 		b.setAttribute('role', 'radio');
 		b.setAttribute('aria-label', entry[1]);
 		if (entry[0] === '#000000') b.className = 'wipe'; else b.style.background = entry[0];
-		b.addEventListener('click', function() {
-			pickColor(b, entry[0]);
-			setMode(true); // a color is picked to paint with it
-		});
+		b.addEventListener('click', function() { pickColor(b, entry[0]); });
 		byId('colors').appendChild(b);
 		if (i === 0) pickColor(b, entry[0]);
 	});
-	byId('turn').addEventListener('click', function() { setMode(false); });
-	byId('paint').addEventListener('click', function() { setMode(true); });
+	byId('angle').addEventListener('input', function() { turnTo(Number(this.value)); });
+	[['left', -1], ['right', 1]].forEach(function(entry) {
+		const b = byId(entry[0]);
+		b.addEventListener('pointerdown', function(e) { onArrowDown(e, entry[1]); });
+		['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(n) { b.addEventListener(n, onArrowUp); });
+		b.addEventListener('contextmenu', function(e) { e.preventDefault(); }); // a finger held on a Windows screen
+	});
 	byId('clear').addEventListener('click', clearPicture);
 	byId('show').addEventListener('click', showOnGarland);
 
 	const canvas = byId('scene');
-	gl = canvas.getContext('webgl', {alpha: false});
+	gl = canvas.getContext('webgl', {alpha: false, depth: false});
 	refresh();
 	if (gl === null) return;
 	setUpGl();
@@ -960,6 +957,7 @@ function start() {
 	window.addEventListener('pagehide', sendRest);
 	document.addEventListener('visibilitychange', function() {
 		if (document.visibilityState === 'hidden') {
+			arrow = null;
 			sendRest();
 		} else if (connected) {
 			// The picture may have been painted from another device meanwhile. It is read when the answer to

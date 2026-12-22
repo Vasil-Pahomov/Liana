@@ -25,7 +25,6 @@ header, #tools { flex:none; padding:.5em; }
 header { display:flex; justify-content:space-between; align-items:center; }
 #view { flex:1; position:relative; min-height:0; min-width:0; }
 #scene { position:absolute; width:100%; height:100%; touch-action:none; cursor:crosshair; }
-#scene.turn { cursor:grab; }
 #note {
 	position:absolute;
 	left:50%;
@@ -44,9 +43,24 @@ header { display:flex; justify-content:space-between; align-items:center; }
 #show { margin:.5em auto 0; display:block; }
 .btn { border:2px solid #1fa3ec; border-radius:.3em; background:none; padding:.45em .8em; }
 .btn:disabled { border-color:#444; color:#888; cursor:default; }
-.btn[aria-pressed=true] { background:#1fa3ec; }
-#modes { display:flex; gap:.5em; max-width:32em; margin:0 auto .5em; }
-#modes .btn { flex:1; min-width:0; padding:.45em .2em; }
+#turn { display:flex; gap:.5em; max-width:32em; margin:0 auto .5em; }
+#turn .btn { flex:none; width:3.2em; padding:.6em 0; touch-action:none; }
+#turn .btn:active { background:#1fa3ec; }
+#turn svg { display:block; height:1.2em; margin:0 auto; fill:#fff; pointer-events:none; }
+/* a thumb big enough for a finger, and no filled part of the track: the middle is the front of the tree */
+#angle {
+	flex:1;
+	min-width:0;
+	height:2.6em;
+	margin:0;
+	font:inherit;
+	-webkit-appearance:none;
+	appearance:none;
+	background:linear-gradient(#555, #555) center / 100% .3em no-repeat;
+	cursor:pointer;
+}
+#angle::-webkit-slider-thumb { -webkit-appearance:none; width:1.7em; height:1.7em; border:0; border-radius:50%; background:#1fa3ec; }
+#angle::-moz-range-thumb { width:1.7em; height:1.7em; border:0; border-radius:50%; background:#1fa3ec; }
 #colors { display:grid; grid-template-columns:repeat(8, 1fr); gap:.4em; max-width:32em; margin:0 auto; }
 #colors button { height:2.4em; padding:0; border:2px solid #555; border-radius:.3em; }
 #colors button[aria-checked=true] { border-color:#fff; box-shadow:0 0 0 2px #000, 0 0 0 4px #1fa3ec; }
@@ -61,7 +75,7 @@ header { display:flex; justify-content:space-between; align-items:center; }
 	#colors { grid-template-columns:repeat(4, 1fr); }
 }
 </style>
-<script src="paint.js?v1"></script>
+<script src="paint.js?v2"></script>
 </head>
 <body>
 	<header>
@@ -73,9 +87,10 @@ header { display:flex; justify-content:space-between; align-items:center; }
 		<div id="note"><span id="noteText">Соединение...</span><button class="btn" id="show" type="button" style="display:none">Показать рисунок на ёлке</button></div>
 	</div>
 	<div id="tools">
-		<div id="modes">
-			<button class="btn" id="turn" type="button" aria-pressed="false">Вращение</button>
-			<button class="btn" id="paint" type="button" aria-pressed="true">Раскраска</button>
+		<div id="turn">
+			<button class="btn" id="left" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M8 0v10L1 5z"/></svg></button>
+			<input id="angle" type="range" min="-180" max="180" step="1" value="0" autocomplete="off" aria-label="Поворот ёлки, градусы">
+			<button class="btn" id="right" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 0v10l7-5z"/></svg></button>
 		</div>
 		<div id="colors" role="radiogroup" aria-label="Цвет кисти"></div>
 	</div>
