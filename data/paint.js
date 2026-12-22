@@ -14,8 +14,12 @@ const SEND_LEDS = 100;       // ...with at most this many LEDs: it fits one TCP 
 const PAINT_MSG_TYPE = 0x50; // src/paint.h
 const PAINT_RECORD_SIZE = 5;
 
-const BRUSH_RADIUS = 0.05;   // the brush is 10% of the height of the model across
+// the brushes to choose from: 10, 20 and 40% of the height of the model across
+const BRUSHES = [[0.05, 'Узкая кисть'], [0.1, 'Средняя кисть'], [0.2, 'Широкая кисть']];
 const BRUSH_CORE = 0.5;      // part of the radius where the paint replaces what was there; farther out they mix
+
+const FLOW_TIME = 3;         // after a stroke its paint flows down the tree for this many seconds...
+const FLOW_WAY = 1;          // ...this many radii of the brush far, that is half its width
 
 const TURN_SPEED = 90;       // degrees a second: an arrow held down turns the model faster and faster up to this...
 const TURN_RAMP = 1;         // ...in this many seconds
@@ -217,6 +221,15 @@ function normalAt(m, z, az) {
 	return [n * Math.cos(az), n * Math.sin(az), -n * slope];
 }
 
+// the point of the surface that is `way` below another one, measured along the surface; no lower than the foot
+function below(m, point, way) {
+	const az = Math.atan2(point[1], point[0]);
+	const normal = normalAt(m, point[2], az);
+	const z = Math.max(0, point[2] - way * Math.hypot(normal[0], normal[1]));
+	const r = radiusAt(m, z);
+	return [r * Math.cos(az), r * Math.sin(az), z];
+}
+
 // ---------- the view ----------
 
 // The model is seen from the middle of its height. turn: degrees from -180 to 180, 0 is the front, and the near side
@@ -271,37 +284,134 @@ function pick(m, x, y) {
 let model = null;
 let leds = new Uint8Array(0);                          // the picture: r, g, b of every LED
 
-// The stroke that is being painted, from the touch of the brush to its lift. A LED takes the paint of a stroke once,
-// as much as the middle of the brush has come near it: however slowly or often it goes over the same place, a
-// stroke keeps its soft edge. So the mix is always made of the colors before the stroke and its cover.
-let stroke = null;
+// A stroke goes from the touch of the brush to its lift. A LED takes the paint of a stroke once, as much as the middle
+// of the brush has come near it: however slowly or often it goes over the same place, a stroke keeps its soft edge.
+// Then the paint flows down: the whole stroke slides along the surface, fast at first and slower and slower, and
+// leaves its paint where it passes. Several strokes may be flowing at once, and one more be painted meanwhile, so
+// the wet strokes are kept apart: a LED has the color of the dry picture with the paint of each of them over it,
+// the later ones on top.
+let dry = new Float64Array(0);  // r, g, b of every LED without the wet strokes, not rounded
+let wet = [];                   // the strokes, the earliest first
+let stroke = null;              // the one that is being painted, the last of them
+let flowTimer = null;
 
-function beginStroke(color) {
-	stroke = {color: color, leds: leds.slice(), cover: new Float32Array(leds.length / 3)};
+function beginStroke(color, radius) {
+	stroke = {
+		color: color,
+		radius: radius,
+		wipes: color.every(function(c) { return c === 0; }), // black is no paint: it takes the paint off and does not flow
+		cover: new Float32Array(model.count), // the share of its paint in every LED
+		places: new Map(),  // where the brush has been: the lowest point in each cell of a grid
+		points: [],         // the same after the lift; they slide down
+		lifted: 0,          // when that was, ms
+		flowed: 0,          // how far they have slid
+		done: false
+	};
+	wet.push(stroke);
 }
 
-// how much of the paint the brush leaves at a distance from its middle, given squared: 1 is nothing but paint
-function brushCover(d2) {
-	const t = Math.sqrt(d2) / BRUSH_RADIUS;
+function endStroke() {
+	stroke.points = Array.from(stroke.places.values());
+	stroke.lifted = performance.now();
+	stroke.done = stroke.wipes;
+	stroke = null;
+	if (flowTimer === null) flowOn();
+}
+
+// how much of the paint a brush leaves at a distance from its middle, given squared: 1 is nothing but paint
+function brushCover(d2, radius) {
+	const t = Math.sqrt(d2) / radius;
 	if (t <= BRUSH_CORE) return 1;
 	if (t >= 1) return 0;
 	const k = (1 - t) / (1 - BRUSH_CORE);
 	return k * k * (3 - 2 * k);
 }
 
-function mix(before, color, cover) { return Math.round(before + (color - before) * cover); }
+function mix(before, color, cover) { return before + (color - before) * cover; }
+
+// works out the color of a LED from the dry picture and the wet strokes
+function mixLed(i) {
+	let changed = false;
+	for (let c = 0; c < 3; c++) {
+		let v = dry[3 * i + c];
+		for (const s of wet) v = mix(v, s.color[c], s.cover[i]);
+		v = Math.round(v);
+		if (leds[3 * i + c] === v) continue;
+		leds[3 * i + c] = v;
+		changed = true;
+	}
+	if (changed) markLed(i);
+}
+
+// the paint of a stroke round a point of the surface
+function cover(s, point) {
+	const places = model.leds, reach = s.radius * s.radius;
+	for (let i = 0; i < model.count; i++) {
+		const dz = places[3 * i + 2] - point[2];
+		if (dz >= s.radius || dz <= -s.radius || s.cover[i] === 1) continue;
+		const dx = places[3 * i] - point[0], dy = places[3 * i + 1] - point[1];
+		const d2 = dx * dx + dy * dy + dz * dz;
+		if (d2 >= reach) continue;
+		const share = brushCover(d2, s.radius);
+		if (share <= s.cover[i]) continue;
+		s.cover[i] = share;
+		mixLed(i);
+	}
+}
 
 // the brush at a point of the surface
 function dab(point) {
-	const color = stroke.color;
-	for (let i = 0; i < model.count; i++) {
-		const dx = model.leds[3 * i] - point[0], dy = model.leds[3 * i + 1] - point[1], dz = model.leds[3 * i + 2] - point[2];
-		const cover = brushCover(dx * dx + dy * dy + dz * dz);
-		if (cover <= stroke.cover[i]) continue;
-		stroke.cover[i] = cover;
-		for (let c = 0; c < 3; c++) leds[3 * i + c] = mix(stroke.leds[3 * i + c], color[c], cover);
-		markLed(i);
+	// The point is kept for the flow. Only the lowest of those close together: the others flow over the same LEDs, and
+	// scribbling on one place would gather thousands.
+	const key = point.map(function(v) { return Math.round(4 * v / stroke.radius); }).join();
+	const kept = stroke.places.get(key);
+	if (kept === undefined || point[2] < kept[2]) stroke.places.set(key, point);
+
+	// paint that has been wiped off flows no more
+	if (stroke.wipes) {
+		wet.forEach(function(s) {
+			s.points = s.points.filter(function(p) {
+				return Math.hypot(p[0] - point[0], p[1] - point[1], p[2] - point[2]) >= stroke.radius;
+			});
+		});
 	}
+	cover(stroke, point);
+}
+
+// moves the paint of the finished strokes to where it is at the time `now`, ms; Infinity: to the end of its way
+function flow(now) {
+	wet.forEach(function(s) {
+		if (s === stroke || s.done) return;
+		const left = 1 - clamp((now - s.lifted) / 1000 / FLOW_TIME, 0, 1);
+		const way = FLOW_WAY * s.radius * (1 - left * left);
+		const steps = Math.ceil((way - s.flowed) / (s.radius / 4)); // short enough to miss no LED on the way
+		for (let k = 0; k < steps; k++) {
+			s.points = s.points.map(function(p) { return below(model, p, (way - s.flowed) / steps); });
+			s.points.forEach(function(p) { cover(s, p); });
+		}
+		s.flowed = way;
+		s.done = left === 0;
+	});
+	while (wet.length > 0 && wet[0].done) dryFirst();
+}
+
+// the earliest of the wet strokes becomes a part of the dry picture; the colors of the LEDs stay as they are
+function dryFirst() {
+	const s = wet.shift();
+	for (let i = 0; i < dry.length; i++) dry[i] = mix(dry[i], s.color[i % 3], s.cover[Math.floor(i / 3)]);
+}
+
+// the paint stops where it is
+function dryAll() {
+	while (wet.length > 0) dryFirst();
+	stroke = null;
+}
+
+function flowOn() {
+	flowTimer = null;
+	flow(performance.now());
+	if (wet.some(function(s) { return s !== stroke; })) flowTimer = window.setTimeout(flowOn, SEND_MS);
+	redraw();
 }
 
 // The paint of the surface is worked out from the colors of the LEDs and nothing else, for that is all the unit keeps:
@@ -587,7 +697,7 @@ function drawBody(cam, matrix, hidden) {
 	gl.uniform3fv(body.uLight, [0, 1, 2].map(function(a) {
 		return -0.75 * cam.forward[a] + 0.45 * cam.up[a] - 0.48 * cam.right[a];
 	}));
-	gl.uniform4fv(body.uBrush, brushAt ? brushAt.concat(BRUSH_RADIUS) : [0, 0, 0, 0]);
+	gl.uniform4fv(body.uBrush, brushAt ? brushAt.concat(stroke !== null ? stroke.radius : brushRadius) : [0, 0, 0, 0]);
 	gl.uniform1i(body.uPaint, 0);
 	gl.bindTexture(gl.TEXTURE_2D, paintTexture);
 	attribute(body.aPosition, body.points, 3, gl.FLOAT, false);
@@ -664,6 +774,14 @@ function sendRest() {
 	if (connected && socket.readyState === WebSocket.OPEN) while (unsent.size > 0) sendSome();
 }
 
+// The page is about to be left, or its timers to be slowed down: the paint does not flow any longer but is at once
+// where it was going.
+function finish() {
+	if (stroke !== null) endStroke();
+	flow(Infinity);
+	sendRest();
+}
+
 function fetchBytes(url) {
 	return fetch(url, {cache: 'no-store'}).then(function(r) {
 		if (r.status === 204) return null; // nothing has been painted yet
@@ -684,6 +802,7 @@ function sync() {
 		if (!map) throw new Error('not a map');
 		model = buildModel(map);
 		leds = new Uint8Array(3 * model.count);
+		dry = new Float64Array(3 * model.count);
 		setUpSurface();
 		if (!gl.isContextLost()) setUpMesh();
 	})).then(function() {
@@ -693,6 +812,7 @@ function sync() {
 		const picture = new Uint8Array(bytes || 3 * model.count);
 		if (picture.length !== leds.length) throw new Error('picture of ' + picture.length + ' bytes');
 		leds.set(picture);
+		dry.set(picture);
 		ledsChanged = true;
 		ready = true;
 		failure = '';
@@ -747,7 +867,7 @@ function refresh() {
 	byId('noteText').textContent = text;
 	byId('show').style.display = offer ? '' : 'none';
 	byId('clear').disabled = !canPaint();
-	if (!canPaint()) stroke = null;
+	if (!canPaint()) dryAll();
 	redraw();
 }
 
@@ -806,6 +926,7 @@ function loadCatalog() {
 // ---------- the hand ----------
 
 let brushColor = [255, 0, 0];
+let brushRadius = BRUSHES[0][0];
 let pointer = null;          // id of the pointer (finger, mouse) that is down on the model
 let lastX = 0, lastY = 0;    // where the pointer was last seen on the model
 let arrow = null;            // the arrow button that is held down: {pointer: its id}
@@ -818,7 +939,7 @@ function place(e) {
 // the brush goes from the last place to (x, y) by steps short enough to leave no gaps
 function paintTo(x, y) {
 	const cam = camera(model);
-	const step = Math.max(1, BRUSH_RADIUS / 4 * cam.focal / cam.distance);
+	const step = Math.max(1, stroke.radius / 4 * cam.focal / cam.distance);
 	const n = Math.max(1, Math.ceil(Math.hypot(x - lastX, y - lastY) / step));
 	for (let k = 1; k <= n; k++) {
 		brushAt = pick(model, lastX + (x - lastX) * k / n, lastY + (y - lastY) * k / n);
@@ -835,7 +956,7 @@ function onDown(e) {
 	const at = place(e);
 	lastX = at[0];
 	lastY = at[1];
-	beginStroke(brushColor);
+	beginStroke(brushColor, brushRadius);
 	paintTo(lastX, lastY);
 	redraw();
 }
@@ -857,7 +978,7 @@ function onMove(e) {
 function onUp(e) {
 	if (e.pointerId !== pointer) return;
 	pointer = null;
-	stroke = null;
+	if (stroke !== null) endStroke();
 	if (e.pointerType !== 'mouse') brushAt = null;
 	redraw();
 }
@@ -896,32 +1017,45 @@ function onArrowUp(e) {
 	if (arrow !== null && e.pointerId === arrow.pointer) arrow = null;
 }
 
-function pickColor(button, hex) {
-	byId('colors').querySelectorAll('button').forEach(function(b) { b.setAttribute('aria-checked', b === button); });
-	brushColor = [1, 3, 5].map(function(at) { return parseInt(hex.slice(at, at + 2), 16); });
+// puts a button that is one choice of several, named `name`, into the box; the first one is chosen
+function addChoice(box, name, choose) {
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.title = name;
+	b.setAttribute('role', 'radio');
+	b.setAttribute('aria-label', name);
+	function take() {
+		box.querySelectorAll('button').forEach(function(other) { other.setAttribute('aria-checked', other === b); });
+		choose();
+	}
+	b.addEventListener('click', take);
+	box.appendChild(b);
+	if (box.children.length === 1) take(); else b.setAttribute('aria-checked', false);
+	return b;
 }
 
 function clearPicture() {
 	if (!window.confirm('Стереть весь рисунок?')) return;
 	if (!canPaint()) return; // the question may have been open for long
+	dryAll();
 	unsent.clear();
 	leds.fill(0);
+	dry.fill(0);
 	ledsChanged = true;
 	send({cmd: 'paint', op: 'clear'});
 	redraw();
 }
 
 function start() {
-	PALETTE.forEach(function(entry, i) {
-		const b = document.createElement('button');
-		b.type = 'button';
-		b.title = entry[1];
-		b.setAttribute('role', 'radio');
-		b.setAttribute('aria-label', entry[1]);
+	PALETTE.forEach(function(entry) {
+		const b = addChoice(byId('colors'), entry[1], function() {
+			brushColor = [1, 3, 5].map(function(at) { return parseInt(entry[0].slice(at, at + 2), 16); });
+		});
 		if (entry[0] === '#000000') b.className = 'wipe'; else b.style.background = entry[0];
-		b.addEventListener('click', function() { pickColor(b, entry[0]); });
-		byId('colors').appendChild(b);
-		if (i === 0) pickColor(b, entry[0]);
+	});
+	BRUSHES.forEach(function(entry) {
+		const b = addChoice(byId('brushes'), entry[1], function() { brushRadius = entry[0]; });
+		b.innerHTML = '<svg viewBox="-5 -5 10 10"><circle r="' + 22 * entry[0] + '"/></svg>';
 	});
 	byId('angle').addEventListener('input', function() { turnTo(Number(this.value)); });
 	[['left', -1], ['right', 1]].forEach(function(entry) {
@@ -954,11 +1088,11 @@ function start() {
 		redraw();
 	});
 	window.addEventListener('resize', redraw);
-	window.addEventListener('pagehide', sendRest);
+	window.addEventListener('pagehide', finish);
 	document.addEventListener('visibilitychange', function() {
 		if (document.visibilityState === 'hidden') {
 			arrow = null;
-			sendRest();
+			finish();
 		} else if (connected) {
 			// The picture may have been painted from another device meanwhile. It is read when the answer to
 			// this comes: by then the unit has taken everything sent from here.

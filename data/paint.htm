@@ -22,7 +22,7 @@ body {
 a { color:#1fa3ec; }
 button { font:inherit; color:#fff; cursor:pointer; }
 header, #tools { flex:none; padding:.5em; }
-header { display:flex; justify-content:space-between; align-items:center; }
+header { display:flex; justify-content:space-between; align-items:center; gap:.5em; }
 #view { flex:1; position:relative; min-height:0; min-width:0; }
 #scene { position:absolute; width:100%; height:100%; touch-action:none; cursor:crosshair; }
 #note {
@@ -62,24 +62,30 @@ header { display:flex; justify-content:space-between; align-items:center; }
 #angle::-webkit-slider-thumb { -webkit-appearance:none; width:1.7em; height:1.7em; border:0; border-radius:50%; background:#1fa3ec; }
 #angle::-moz-range-thumb { width:1.7em; height:1.7em; border:0; border-radius:50%; background:#1fa3ec; }
 #colors { display:grid; grid-template-columns:repeat(8, 1fr); gap:.4em; max-width:32em; margin:0 auto; }
-#colors button { height:2.4em; padding:0; border:2px solid #555; border-radius:.3em; }
-#colors button[aria-checked=true] { border-color:#fff; box-shadow:0 0 0 2px #000, 0 0 0 4px #1fa3ec; }
+#colors button, #brushes button { height:2.4em; padding:0; border:2px solid #555; border-radius:.3em; }
+#colors button[aria-checked=true], #brushes button[aria-checked=true] { border-color:#fff; box-shadow:0 0 0 2px #000, 0 0 0 4px #1fa3ec; }
+#brushes { display:flex; min-width:0; gap:.5em; }
+#brushes button { width:2.8em; min-width:0; background:none; }
+#brushes svg { display:block; width:1.8em; height:1.8em; max-width:100%; margin:0 auto; fill:#fff; pointer-events:none; }
 /* black wipes the paint off: crossed out, or it would look like a gap in the palette */
 #colors .wipe { background:linear-gradient(to top right, #000 47%, #999 48%, #999 52%, #000 53%); }
 /* a phone held sideways: the tools go to the side, the tree keeps the height */
 @media (orientation:landscape) and (max-height:500px) {
 	body { display:grid; grid-template:auto 1fr / 1fr 15em; }
 	#view { grid-row:1 / 3; grid-column:1; }
-	header { grid-column:2; }
+	header { grid-column:2; flex-wrap:wrap; }
+	#brushes { order:1; flex:1 0 100%; }
+	#brushes button { flex:1; }
 	#tools { grid-column:2; overflow:auto; }
 	#colors { grid-template-columns:repeat(4, 1fr); }
 }
 </style>
-<script src="paint.js?v2"></script>
+<script src="paint.js?v3"></script>
 </head>
 <body>
 	<header>
 		<a href="/">Назад</a>
+		<div id="brushes" role="radiogroup" aria-label="Ширина кисти"></div>
 		<button class="btn" id="clear" type="button" disabled>Очистить</button>
 	</header>
 	<div id="view">
