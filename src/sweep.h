@@ -6,12 +6,13 @@
 #include "palette.h"
 #include "led_geometry.h"
 
-// The math of the effects that draw by the positions of the LEDs (docs/mapping.md, section 9.4): a pattern
+// The math of the effects "rings", "wave", "spin" and "rise" (docs/mapping.md, section 9.4): a pattern
 // that repeats along one direction of the garland and moves along it. The place of every LED along that
 // direction is found once, when the effect starts; a frame then costs a subtraction and a colour per LED,
 // in whole numbers and with no division per LED (the rise takes a remainder for each ring in sight, two or
 // three a frame): an ESP8266 has neither an FPU nor a divider, and there may be 1024 LEDs at 50 frames a
 // second.
+// The shape of the garland, sweepShape(), is what the fire (fire.h) goes by as well.
 // Header-only and Arduino-free so it can be unit tested on the host. Nothing here is random: the direction
 // and the twist are arguments.
 
@@ -98,34 +99,37 @@ inline SweepSpread sweepSpread(float suu, float svv, float suv) {
     return s;
 }
 
-// Fills field[0..count) with the place of every LED along the sweep of the kind, in units of the phase.
-// `twist` is for SWEEP_SPIN only: the periods the pattern is turned by from the bottom to the top, -1, 0
-// or 1; 0 for bands that stand upright.
-//
-// SWEEP_SPIN turns round the axis of a garland that goes round it. A garland that does not has two
-// azimuths about its axis, one for each half, and the spin would show two halves of one colour each. So
-// the spin first looks at how the garland spreads about its middle (the standard deviation): seen from
-// above, along its main direction and across it, and in the upright plane through that direction. The
-// front of the map is the first view of the mapping, which need not face the garland, so the directions
-// are found from the positions, not from the axes of the map.
-// - A line, upright, level, slanted, sagging or swaying, has nothing to turn in: the palette goes along it.
-// - A wall, flat seen from above and with a height, has the pattern turn in its plane, about its middle,
-//   without a twist.
-// - Anything else, a tree, has it turn round its axis.
-inline void sweepField(const LedGeometry& geo, SweepKind kind, int twist, int* field, int count) {
-    if (kind == SWEEP_RINGS) {
-        for (int i = 0; i < count; i++) field[i] = sweepHeight(geo, i);
-        return;
-    }
-    const int32_t width = (int32_t)geo.xMax - geo.xMin;
-    if (kind == SWEEP_WAVE) {
-        for (int i = 0; i < count; i++) field[i] = sweepShare((int32_t)geo.pos[i].x - geo.xMin, width);
-        return;
-    }
+// ---------- the shape of the garland ----------
 
-    // SWEEP_SPIN. The sums of the coordinates, of their squares and of their products: one pass, in whole
-    // numbers and exact
-    if (count <= 0) return;
+// What the garland looks like to a pattern that goes round it. A garland that does not go round its axis has
+// two azimuths about it, one for each half: a pattern laid by the azimuth would show two halves, each the
+// same all over. So the effects first look at how the garland spreads about its middle (the standard
+// deviation): seen from above, along its main direction and across it, and in the upright plane through
+// that direction. The front of the map is the first view of the mapping, which need not face the garland,
+// so the directions are found from the positions, not from the axes of the map.
+enum SweepShapeKind {
+    SWEEP_SHAPE_UPRIGHT, // an upright line, a pole, a single point: no extent seen from above
+    SWEEP_SHAPE_LINE,    // a line with a height: slanted, sagging, swaying, leaning
+    SWEEP_SHAPE_LEVEL,   // a level line: flat seen from above, and no height
+    SWEEP_SHAPE_WALL,    // flat seen from above, with a height
+    SWEEP_SHAPE_VOLUME   // anything else, a tree
+};
+
+struct SweepShape {
+    SweepShapeKind kind = SWEEP_SHAPE_UPRIGHT;
+    float cu = 1, cv = 0;   // seen from above, the main direction (SweepSpread), of (x, y)
+    float lo = 0, hi = 0;   // along() of the first LED and of the last one on it
+    int32_t extent = 0;     // from the first to the last, in whole units
+    SweepSpread plane = { 1, 0, 0, 0 }; // in the upright plane through it, of (along(), z); not for UPRIGHT
+
+    // the place of a LED on the main direction
+    float along(const LedPos& p) const { return p.x * cu + p.y * cv; }
+};
+
+inline SweepShape sweepShape(const LedGeometry& geo, int count) {
+    SweepShape s;
+    if (count <= 0) return s;
+    // The sums of the coordinates, of their squares and of their products: one pass, in whole numbers and exact
     int64_t sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, szz = 0, sxy = 0, sxz = 0, syz = 0;
     for (int i = 0; i < count; i++) {
         const int32_t x = geo.pos[i].x, y = geo.pos[i].y, z = geo.pos[i].z;
@@ -143,24 +147,23 @@ inline void sweepField(const LedGeometry& geo, SweepKind kind, int twist, int* f
     const int64_t n = count;
     const float cxz = (float)(n * sxz - sx * sz), cyz = (float)(n * syz - sy * sz);
 
-    // Seen from above: the main direction, and `along`, the place of a LED on it
-    SweepSpread top = sweepSpread((float)(n * sxx - sx * sx), (float)(n * syy - sy * sy), (float)(n * sxy - sx * sy));
-    auto along = [&geo, &top](int i) { return geo.pos[i].x * top.cu + geo.pos[i].y * top.cv; };
-    float aLo = 1e30f, aHi = -1e30f;
+    // Seen from above: the main direction
+    const SweepSpread top = sweepSpread((float)(n * sxx - sx * sx), (float)(n * syy - sy * sy),
+                                        (float)(n * sxy - sx * sy));
+    s.cu = top.cu;
+    s.cv = top.cv;
+    s.lo = 1e30f;
+    s.hi = -1e30f;
     for (int i = 0; i < count; i++) {
-        const float a = along(i);
-        if (a < aLo) aLo = a;
-        if (a > aHi) aHi = a;
+        const float a = s.along(geo.pos[i]);
+        if (a < s.lo) s.lo = a;
+        if (a > s.hi) s.hi = a;
     }
-    const int32_t major = sweepRound(aHi - aLo);
-    if (major < SWEEP_MIN_EXTENT) {
-        // an upright line (or a single point): next to the axis the azimuth is noise
-        for (int i = 0; i < count; i++) field[i] = sweepHeight(geo, i);
-        return;
-    }
+    s.extent = sweepRound(s.hi - s.lo);
+    if (s.extent < SWEEP_MIN_EXTENT) return s; // SWEEP_SHAPE_UPRIGHT
 
-    // In the upright plane through the main direction: the main direction there, of (along, z)
-    SweepSpread plane = sweepSpread(top.along, (float)(n * szz - sz * sz), top.cu * cxz + top.cv * cyz);
+    // In the upright plane through the main direction: the main direction there
+    s.plane = sweepSpread(top.along, (float)(n * szz - sz * sz), top.cu * cxz + top.cv * cyz);
     // Flat: seen from above, it spreads across its main direction less than a quarter as far as along it
     // (the sums of squares are 16 times apart), as a wall does while the noise of its depth stays below
     // about 7% of its width. The spread weighs every LED, and the farther a part lies apart, the smaller a
@@ -171,44 +174,86 @@ inline void sweepField(const LedGeometry& geo, SweepKind kind, int twist, int* f
     // one, is far thicker than that; an upright line that leans a little is not, though seen from above its
     // lean and the noise of its map may be about as large.
     const bool flat = top.across * 16 < top.along;
-    const bool line = flat ? plane.across * 16 < plane.along
-                           : plane.across * 256 < plane.along && top.across * 256 < plane.along;
-    if (geo.zMax >= SWEEP_MIN_EXTENT && line) {
-        // the palette along the line: to the right, or up for a line closer to upright than to level
-        auto on = [&geo, &along, &plane](int i) { return along(i) * plane.cu + geo.pos[i].z * plane.cv; };
-        float lo = 1e30f, hi = -1e30f;
-        for (int i = 0; i < count; i++) {
-            const float s = on(i);
-            if (s < lo) lo = s;
-            if (s > hi) hi = s;
+    const bool line = flat ? s.plane.across * 16 < s.plane.along
+                           : s.plane.across * 256 < s.plane.along && top.across * 256 < s.plane.along;
+    const bool level = geo.zMax < SWEEP_MIN_EXTENT;
+    if (line && !level) s.kind = SWEEP_SHAPE_LINE;
+    else if (!flat) s.kind = SWEEP_SHAPE_VOLUME;
+    else s.kind = level ? SWEEP_SHAPE_LEVEL : SWEEP_SHAPE_WALL;
+    return s;
+}
+
+// Fills field[0..count) with the place of every LED along the sweep of the kind, in units of the phase.
+// `twist` is for SWEEP_SPIN only: the periods the pattern is turned by from the bottom to the top, -1, 0
+// or 1; 0 for bands that stand upright.
+//
+// SWEEP_SPIN goes by the shape of the garland:
+// - A line, upright, level, slanted, sagging or swaying, has nothing to turn in: the palette goes along it.
+// - A wall has the pattern turn in its plane, about its middle, without a twist.
+// - Anything else, a tree, has it turn round its axis.
+inline void sweepField(const LedGeometry& geo, SweepKind kind, int twist, int* field, int count) {
+    if (kind == SWEEP_RINGS) {
+        for (int i = 0; i < count; i++) field[i] = sweepHeight(geo, i);
+        return;
+    }
+    if (kind == SWEEP_WAVE) {
+        const int32_t width = (int32_t)geo.xMax - geo.xMin;
+        for (int i = 0; i < count; i++) field[i] = sweepShare((int32_t)geo.pos[i].x - geo.xMin, width);
+        return;
+    }
+
+    const SweepShape shape = sweepShape(geo, count);
+    switch (shape.kind) {
+        case SWEEP_SHAPE_UPRIGHT:
+            // next to the axis the azimuth is noise
+            for (int i = 0; i < count; i++) field[i] = sweepHeight(geo, i);
+            return;
+
+        case SWEEP_SHAPE_LINE: {
+            // the palette along the line: to the right, or up for a line closer to upright than to level
+            auto on = [&geo, &shape](int i) {
+                return shape.along(geo.pos[i]) * shape.plane.cu + geo.pos[i].z * shape.plane.cv;
+            };
+            float lo = 1e30f, hi = -1e30f;
+            for (int i = 0; i < count; i++) {
+                const float s = on(i);
+                if (s < lo) lo = s;
+                if (s > hi) hi = s;
+            }
+            // plane.along, the spread along the line, is above 0: it is at least half the sum of the spreads in
+            // the plane, and the heights do spread (zMax >= SWEEP_MIN_EXTENT); so hi > lo
+            const float scale = (float)(SWEEP_PERIOD - 1) / (hi - lo);
+            for (int i = 0; i < count; i++) field[i] = sweepRound((on(i) - lo) * scale);
+            return;
         }
-        // plane.along, the spread along the line, is above 0: it is at least half the sum of the spreads in
-        // the plane, and the heights do spread (zMax >= SWEEP_MIN_EXTENT); so hi > lo
-        const float scale = (float)(SWEEP_PERIOD - 1) / (hi - lo);
-        for (int i = 0; i < count; i++) field[i] = sweepRound((on(i) - lo) * scale);
-        return;
-    }
-    if (!flat) {
-        // a volume: a tree
-        for (int i = 0; i < count; i++) {
-            field[i] = (int32_t)geo.pos[i].az * (SWEEP_PERIOD / 256) + twist * sweepHeight(geo, i);
+
+        case SWEEP_SHAPE_LEVEL:
+            // as the wave does, along its main direction
+            for (int i = 0; i < count; i++) {
+                field[i] = sweepShare(sweepRound(shape.along(geo.pos[i]) - shape.lo), shape.extent);
+            }
+            return;
+
+        case SWEEP_SHAPE_WALL: {
+            // The azimuth in the plane of the wall about its middle, in units of its box, so that a wall much
+            // wider than it is tall has its colours round its middle as evenly as a square one. It grows
+            // counter-clockwise for a viewer who has along() to the right: at the front, or on the right side
+            // (+X) of a wall that is turned from the X axis of the map by more than 45 degrees. Both products
+            // stay below 2 * 255 * 361.
+            const float mid = (shape.lo + shape.hi) / 2;
+            for (int i = 0; i < count; i++) {
+                int32_t ax = sweepRound(2 * (shape.along(geo.pos[i]) - mid) * (float)geo.zMax);
+                int32_t az = (2 * (int32_t)geo.pos[i].z - geo.zMax) * shape.extent;
+                field[i] = (int32_t)geoAzimuth(ax, az) * (SWEEP_PERIOD / 256);
+            }
+            return;
         }
-        return;
-    }
-    if (geo.zMax < SWEEP_MIN_EXTENT) {
-        // a level line: as the wave does, along its main direction
-        for (int i = 0; i < count; i++) field[i] = sweepShare(sweepRound(along(i) - aLo), major);
-        return;
-    }
-    // A wall. The azimuth in its plane about its middle, in units of its box, so that a wall much wider
-    // than it is tall has its colours round its middle as evenly as a square one. It grows counter-clockwise
-    // for a viewer who has `along` to the right: at the front, or on the right side (+X) of a wall that is
-    // turned from the X axis of the map by more than 45 degrees. Both products stay below 2 * 255 * 361.
-    const float aMid = (aLo + aHi) / 2;
-    for (int i = 0; i < count; i++) {
-        int32_t ax = sweepRound(2 * (along(i) - aMid) * (float)geo.zMax);
-        int32_t az = (2 * (int32_t)geo.pos[i].z - geo.zMax) * major;
-        field[i] = (int32_t)geoAzimuth(ax, az) * (SWEEP_PERIOD / 256);
+
+        case SWEEP_SHAPE_VOLUME:
+            for (int i = 0; i < count; i++) {
+                field[i] = (int32_t)geo.pos[i].az * (SWEEP_PERIOD / 256) + twist * sweepHeight(geo, i);
+            }
+            return;
     }
 }
 

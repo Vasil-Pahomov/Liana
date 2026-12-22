@@ -39,9 +39,9 @@
 // randomly. Not every index has an effect in every build (see SUPPORT_MAP_EFFECTS), and not every effect can
 // play at every moment (EffectInfo::needsMap): Player::available() tells. At most 16: the masks of the effects
 // excluded from cycling are 16 bits wide.
-#define ANIM_COUNT 14
+#define ANIM_COUNT 15
 // The effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md, section 9):
-// regular effects 10..13, the map test, ANIMATION_MAPTEST_INDEX, and painting on the 3D model,
+// regular effects 10..14, the map test, ANIMATION_MAPTEST_INDEX, and painting on the 3D model,
 // ANIMATION_PAINT_INDEX, with its commands and GET /api/paint. 0 leaves them out of the firmware; their
 // ids stay reserved and are unknown to such a unit. Tested by its value, unlike the SUPPORT_* flags above.
 // It is 0 for esp01s, whose file system has no room for a LED map: set in platformio.ini, [env:esp01s].

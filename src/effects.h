@@ -165,6 +165,7 @@ Effect* createEffectRings();
 Effect* createEffectWave();
 Effect* createEffectSpin();
 Effect* createEffectRise();
+Effect* createEffectFire();
 Effect* createEffectMagic();
 Effect* createEffectSolid();
 Effect* createEffectOTA();

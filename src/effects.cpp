@@ -27,6 +27,7 @@ const EffectInfo EFFECTS[] = {
     { 11,                    "wave",      "Волна",     createEffectWave,      true },
     { 12,                    "spin",      "Вращение",  createEffectSpin,      true },
     { 13,                    "rise",      "Подъём",    createEffectRise,      true },
+    { 14,                    "fire",      "Огонь",     createEffectFire,      true },
 #endif
     { ANIMATION_MAGIC_INDEX, "magic",     "Магия",     createEffectMagic,     false },
     { ANIMATION_SOLID_INDEX, "solid",     "Сплошной цвет", createEffectSolid, false },

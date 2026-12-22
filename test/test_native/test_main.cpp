@@ -2,7 +2,7 @@
 // color math, palette interpolation, enable masks, the random cycling choice, time-of-day helpers
 // and the formats of the LED mapping mode (base64 frame mask, map file header, room for the map),
 // what the effects get of the LED map (positions of the LEDs, led_geometry.h),
-// the math of the effects that draw by those positions (sweep.h),
+// the math of the effects that draw by those positions (sweep.h, fire.h),
 // and the message with the colors painted on the web page (paint.h).
 #include <unity.h>
 #include <math.h>
@@ -15,6 +15,7 @@
 #include "map_codec.h"
 #include "led_geometry.h"
 #include "sweep.h"
+#include "fire.h"
 #include "paint.h"
 
 // the firmware defines these in Liana.cpp
@@ -2052,6 +2053,384 @@ void test_sweep_rise_draws_with_any_palette() {
     }
 }
 
+// ---------- fire (fire.h) ----------
+
+static int fireHeightOf(int place) { return place & 0xFF; }
+static int fireSideOf(int place) { return place >> 8; }
+static int firePlaceOf(int side, int height) { return (side << 8) | height; }
+
+void test_sweep_shape_of_a_garland() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    SweepShape s = sweepShape(g, TREE_LEDS);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_VOLUME, s.kind);
+    TEST_ASSERT_INT_WITHIN(6, 116, s.extent); // 120 at the foot, less what a turn climbs
+
+    makeWall(pos, 60);
+    geoFinish(g, pos, 80, true, false);
+    s = sweepShape(g, 80);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_WALL, s.kind);
+    TEST_ASSERT_INT_WITHIN(1, 200, s.extent); // its width, though it is 100 wide for the front of the map
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, s.lo, s.along(pos[0]));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, s.hi, s.along(pos[9]));
+
+    for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(28 + 20 * i), 128, (uint8_t)(20 * i), 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_LINE, sweepShape(g, 10).kind);
+
+    for (int i = 0; i < 10; i++) pos[i].z = (uint8_t)(i & 3);
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_LEVEL, sweepShape(g, 10).kind);
+
+    for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(127 + i % 3), 128, (uint8_t)(20 * i), 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_UPRIGHT, sweepShape(g, 10).kind);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_UPRIGHT, sweepShape(g, 0).kind);
+}
+
+void test_fire_cells_are_a_quarter_of_the_height_wide() {
+    TEST_ASSERT_EQUAL_INT(4, fireCells(100, 100));
+    TEST_ASSERT_EQUAL_INT(8, fireCells(500, 255));
+    TEST_ASSERT_EQUAL_INT(1, fireCells(5, 255)); // never none
+    TEST_ASSERT_EQUAL_INT(FIRE_MAX_CELLS, fireCells(1134, 20));
+    TEST_ASSERT_EQUAL_INT(FIRE_MAX_CELLS, fireCells(255, 0)); // no height to divide by
+}
+
+void test_fire_places_on_a_tree_go_round_it() {
+    LedPos pos[TREE_LEDS];
+    makeTree(pos, TREE_LEDS, 8);
+    LedGeometry g;
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    int place[TREE_LEDS];
+    const int cells = firePlaces(g, place, TREE_LEDS);
+    // spread evenly by the height, the LEDs are 30 off the axis on average: about 280 round, 255 tall
+    TEST_ASSERT_EQUAL_INT(4, cells);
+    for (int i = 0; i < TREE_LEDS; i++) {
+        TEST_ASSERT_EQUAL_INT(g.height(i), fireHeightOf(place[i]));
+        TEST_ASSERT_EQUAL_INT(pos[i].az * cells, fireSideOf(place[i]));
+    }
+}
+
+void test_fire_tongues_are_as_wide_with_a_lead_on_the_floor() {
+    // A cone 255 tall and 100 wide at the foot, wound evenly; then its first LEDs trail over the floor to where
+    // the garland is more than twice as wide
+    LedPos pos[300];
+    int place[300];
+    LedGeometry g;
+    for (int lead = 0; lead <= 10; lead += 5) {
+        for (int i = 0; i < 300; i++) {
+            const float h = 1 - sqrtf(1 - i / 300.0f), a = h * 15 * 2 * 3.14159265f;
+            const float r = i < lead ? 50 + 75 * (1 - (float)i / lead) : 50 * (1 - h);
+            const float x = r * cosf(i < lead ? 0 : a), y = r * sinf(i < lead ? 0 : a);
+            pos[i] = { (uint8_t)(GEO_AXIS + (int)floorf(x + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f)),
+                       (uint8_t)(h * 256), geoAzimuth((int32_t)(x * 100), (int32_t)(y * 100)) };
+        }
+        geoFinish(g, pos, 300, true, true);
+        TEST_ASSERT_EQUAL_INT(5, firePlaces(g, place, 300)); // about 310 round
+    }
+    // a column of the same width has all its LEDs at its side, and is no wider than it is
+    for (int i = 0; i < 300; i++) {
+        const float a = i * 0.3f;
+        pos[i] = { (uint8_t)(GEO_AXIS + (int)floorf(50 * cosf(a) + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(50 * sinf(a) + 0.5f)),
+                   (uint8_t)(i * 255 / 299), geoAzimuth((int32_t)(cosf(a) * 1000), (int32_t)(sinf(a) * 1000)) };
+    }
+    geoFinish(g, pos, 300, true, true);
+    TEST_ASSERT_EQUAL_INT(5, firePlaces(g, place, 300));
+}
+
+void test_fire_places_on_a_narrow_curtain_go_across_it() {
+    // 30 wide and 247 tall, a line for sweepShape(). By the azimuth it would be two halves, each burning as one
+    LedPos pos[80];
+    for (int i = 0; i < 80; i++) {
+        pos[i] = { (uint8_t)(113 + i % 4 * 10), 128, (uint8_t)(i / 4 * 13), (uint8_t)(i % 4 < 2 ? 128 : 0) };
+    }
+    LedGeometry g;
+    geoFinish(g, pos, 80, true, false);
+    int place[80];
+    TEST_ASSERT_EQUAL_INT(2, firePlaces(g, place, 80));
+    for (int i = 0; i < 80; i++) {
+        if (i % 4 > 0) TEST_ASSERT_TRUE(fireSideOf(place[i]) > fireSideOf(place[i - 1]) + 64);
+        TEST_ASSERT_EQUAL_INT(g.height(i), fireHeightOf(place[i]));
+    }
+}
+
+void test_fire_places_on_a_wall_go_along_it() {
+    // whatever way the wall faces; and its ends are in cells of their own, so that they do not burn alike
+    const float yaws[] = { 0, 30, 60, 90, 135 };
+    for (float yaw : yaws) {
+        LedPos pos[80];
+        makeWall(pos, yaw);
+        LedGeometry g;
+        geoFinish(g, pos, 80, true, false);
+        int place[80];
+        const int cells = firePlaces(g, place, 80);
+        TEST_ASSERT_EQUAL_INT(9, cells); // 200 by 100: 8 steps of a quarter of the height, and both ends
+        const bool back = fireSideOf(place[0]) > fireSideOf(place[9]); // the main direction may point either way
+        for (int i = 0; i < 80; i++) {
+            const int col = back ? 9 - i % 10 : i % 10;
+            TEST_ASSERT_INT_WITHIN(16, col * (cells - 1) * 256 / 9, fireSideOf(place[i]));
+            TEST_ASSERT_TRUE(fireSideOf(place[i]) >= 0 && fireSideOf(place[i]) < (cells - 1) * 256);
+            TEST_ASSERT_EQUAL_INT(g.height(i), fireHeightOf(place[i]));
+        }
+    }
+}
+
+void test_fire_places_on_an_upright_line_are_one_tongue() {
+    // the noise of the map next to the axis gives any azimuth
+    LedPos pos[52];
+    for (int i = 0; i < 52; i++) {
+        pos[i] = { (uint8_t)(126 + i * 7 % 5), (uint8_t)(126 + i * 3 % 5), (uint8_t)(i * 5), (uint8_t)(i * 77) };
+    }
+    LedGeometry g;
+    geoFinish(g, pos, 52, true, true);
+    int place[52];
+    TEST_ASSERT_EQUAL_INT(1, firePlaces(g, place, 52));
+    for (int i = 0; i < 52; i++) TEST_ASSERT_EQUAL_INT(g.height(i), place[i]);
+}
+
+void test_fire_garland_without_a_height_is_embers() {
+    LedPos pos[64];
+    LedGeometry g;
+    int place[64];
+    // a level line; its height, the noise of the map, does not matter
+    for (int i = 0; i < 64; i++) pos[i] = { (uint8_t)(1 + i * 4), 128, (uint8_t)(i % 5), 0 };
+    geoFinish(g, pos, 64, true, false);
+    TEST_ASSERT_EQUAL_INT(FIRE_MAX_CELLS, firePlaces(g, place, 64));
+    for (int i = 0; i < 64; i++) TEST_ASSERT_EQUAL_INT(FIRE_EMBERS, fireHeightOf(place[i]));
+    TEST_ASSERT_EQUAL_INT(0, fireSideOf(place[0]));
+    TEST_ASSERT_EQUAL_INT((FIRE_MAX_CELLS - 1) * 256 - 1, fireSideOf(place[63]));
+    // a level ring
+    for (int i = 0; i < 64; i++) {
+        const float a = i * 2 * 3.14159265f / 64;
+        pos[i] = { (uint8_t)(128 + (int)(100 * cosf(a))), (uint8_t)(128 + (int)(100 * sinf(a))), 0, (uint8_t)(i * 4) };
+    }
+    geoFinish(g, pos, 64, true, true);
+    TEST_ASSERT_EQUAL_INT(FIRE_MAX_CELLS, firePlaces(g, place, 64));
+    for (int i = 0; i < 64; i++) {
+        TEST_ASSERT_EQUAL_INT(FIRE_EMBERS, fireHeightOf(place[i]));
+        TEST_ASSERT_EQUAL_INT(i * 4 * FIRE_MAX_CELLS, fireSideOf(place[i]));
+    }
+    // all the LEDs at one place: nothing to divide by
+    for (int i = 0; i < 64; i++) pos[i] = { 128, 128, 0, 0 };
+    geoFinish(g, pos, 64, true, true);
+    TEST_ASSERT_EQUAL_INT(1, firePlaces(g, place, 64));
+    assertAll(FIRE_EMBERS, place, 64);
+}
+
+void test_fire_field_is_smooth_between_its_cells() {
+    uint8_t cells[FIRE_ROWS][4];
+    rngState = 1;
+    for (int r = 0; r < FIRE_ROWS; r++) for (int c = 0; c < 4; c++) cells[r][c] = rngb();
+    // the cells themselves; rows are taken modulo FIRE_ROWS, also below the first one
+    for (int r = -20; r < 20; r++) {
+        for (int c = 0; c < 3; c++) {
+            TEST_ASSERT_EQUAL_UINT32(cells[r & (FIRE_ROWS - 1)][c], fireField(cells[0], 4, 3, c * 256, (uint16_t)(r * 256)));
+        }
+    }
+    // half way between two of them, on either axis and over the seam: the third cell is next to the first
+    // one, the fourth of the row is not used
+    TEST_ASSERT_UINT32_WITHIN(1, (cells[0][0] + cells[0][1]) / 2, fireField(cells[0], 4, 3, 128, 0));
+    TEST_ASSERT_UINT32_WITHIN(1, (cells[0][2] + cells[0][0]) / 2, fireField(cells[0], 4, 3, 2 * 256 + 128, 0));
+    TEST_ASSERT_UINT32_WITHIN(1, (cells[1][1] + cells[2][1]) / 2, fireField(cells[0], 4, 3, 256, 256 + 128));
+    TEST_ASSERT_UINT32_WITHIN(1, (cells[7][1] + cells[0][1]) / 2, fireField(cells[0], 4, 3, 256, 7 * 256 + 128));
+    // level next to a cell, on either side of it: no crease there
+    TEST_ASSERT_TRUE(fireSmooth(8) < 4);
+    TEST_ASSERT_TRUE(fireSmooth(247) > 251);
+    const uint8_t edge[FIRE_ROWS][2] = { { 0, 255 }, { 255, 0 } };
+    TEST_ASSERT_TRUE(fireField(edge[0], 2, 2, 8, 0) < 4);
+    TEST_ASSERT_TRUE(fireField(edge[0], 2, 2, 0, 8) < 4);
+    // no jumps: a step of 1/256 of a cell changes it by 1.5 / 256 of the difference at most
+    for (int row = 0; row < FIRE_ROWS * 256; row += 37) {
+        for (int side = 0; side < 3 * 256; side++) {
+            const int here = (int)fireField(cells[0], 4, 3, side, (uint16_t)row);
+            const int next = (int)fireField(cells[0], 4, 3, (side + 1) % (3 * 256), (uint16_t)row);
+            const int above = (int)fireField(cells[0], 4, 3, side, (uint16_t)(row + 1));
+            TEST_ASSERT_INT_WITHIN(3, here, next);
+            TEST_ASSERT_INT_WITHIN(3, here, above);
+        }
+    }
+}
+
+void test_fire_spots_climb_and_keep_their_heat() {
+    // What is at one height is higher later, the same all over the row: nothing changes in the rows that are
+    // over the garland. In 48 frames the broad field climbs a half of the height and the fine one three
+    // quarters. Long enough for the 16 bits of the rise to wrap, which the broad one does in 8192 frames.
+    static Fire fire, before;
+    rngState = 2;
+    fireLight(fire, 5);
+    for (int start = 0; start < 400; start++) {
+        before = fire;
+        for (int f = 0; f < 48; f++) fireRise(fire);
+        for (int side = 0; side < 5 * 256; side += 171) {
+            for (int h = 0; h < 128; h += 9) {
+                TEST_ASSERT_EQUAL_UINT32(
+                    fireField(before.broad[0], FIRE_MAX_CELLS, 5, side, (uint16_t)(before.broadRise - h * FIRE_BROAD_ROWS)),
+                    fireField(fire.broad[0], FIRE_MAX_CELLS, 5, side, (uint16_t)(fire.broadRise - (h + 128) * FIRE_BROAD_ROWS)));
+            }
+            for (int h = 0; h < 64; h += 9) {
+                TEST_ASSERT_EQUAL_UINT32(
+                    fireField(before.fine[0], FIRE_MAX_FINE, 10, 2 * side, (uint16_t)(before.fineRise - h * FIRE_FINE_ROWS)),
+                    fireField(fire.fine[0], FIRE_MAX_FINE, 10, 2 * side, (uint16_t)(fire.fineRise - (h + 192) * FIRE_FINE_ROWS)));
+            }
+        }
+    }
+}
+
+void test_fire_heat_is_that_of_the_rows_that_climb() {
+    // Every row of cells in turn is brought to every height, which it reaches later the higher that is, and the
+    // heat there is made of its cells: of one in the broad field, or of two half and half, and of one of the
+    // fine field, whose cells are half as wide
+    static Fire fire;
+    rngState = 6;
+    fireLight(fire, 5);
+    for (int row = 0; row < FIRE_ROWS; row++) {
+        const uint8_t* broadRow = fire.broad[row];
+        const uint8_t* fineRow = fire.fine[(row + 3) & (FIRE_ROWS - 1)];
+        for (int h = 0; h < 256; h += 15) {
+            fire.broadRise = (uint16_t)(row * 256 + h * FIRE_BROAD_ROWS);
+            fire.fineRise = (uint16_t)((row + 3) * 256 + h * FIRE_FINE_ROWS);
+            for (int c = 0; c < 10; c++) {
+                const int broad = c % 2 == 0 ? broadRow[c / 2] : (broadRow[c / 2] + broadRow[(c / 2 + 1) % 5]) / 2;
+                const int sum = (broad * FIRE_BROAD_SHARE + fineRow[c] * (256 - FIRE_BROAD_SHARE)) / 128;
+                const int expected = geoClamp8(sum - FIRE_COLD - h * FIRE_COOLING / 256);
+                TEST_ASSERT_INT_WITHIN(3, expected, fireHeat(fire, firePlaceOf(c * 128, h)));
+            }
+        }
+    }
+}
+
+void test_fire_has_no_seam_round_the_garland() {
+    static Fire fire;
+    const int cells[] = { 1, 2, 6, 11, FIRE_MAX_CELLS };
+    for (int n : cells) {
+        rngState = 7;
+        fireLight(fire, n);
+        for (int f = 0; f < 300; f++) {
+            for (int h = 0; h < 256; h += 60) {
+                // over the borders of the fine cells, the last one of which is where the garland closes
+                for (int side = 127; side < n * 256; side += 128) {
+                    TEST_ASSERT_INT_WITHIN(8, fireHeat(fire, firePlaceOf(side, h)),
+                                           fireHeat(fire, firePlaceOf((side + 1) % (n * 256), h)));
+                }
+            }
+            fireRise(fire);
+        }
+    }
+}
+
+void test_fire_is_lit_at_once_and_never_repeats() {
+    // all the cells are random from the first frame on...
+    static Fire fire, other;
+    rngState = 8;
+    fireLight(fire, FIRE_MAX_CELLS);
+    fireLight(other, FIRE_MAX_CELLS);
+    int same = 0; // of 384 cells, one or two by chance
+    for (int r = 0; r < FIRE_ROWS; r++) {
+        for (int c = 0; c < FIRE_MAX_CELLS; c++) same += fire.broad[r][c] == other.broad[r][c];
+        for (int c = 0; c < FIRE_MAX_FINE; c++) same += fire.fine[r][c] == other.fine[r][c];
+    }
+    TEST_ASSERT_TRUE(same < 20);
+    // ...and new ones come in all the way round: in 256 frames every row of both fields has been replaced
+    other = fire;
+    for (int f = 0; f < 256; f++) fireRise(fire);
+    same = 0;
+    for (int r = 0; r < FIRE_ROWS; r++) {
+        for (int c = 0; c < FIRE_MAX_CELLS; c++) same += fire.broad[r][c] == other.broad[r][c];
+        for (int c = 0; c < FIRE_MAX_FINE; c++) same += fire.fine[r][c] == other.fine[r][c];
+    }
+    TEST_ASSERT_TRUE(same < 20);
+}
+
+void test_fire_never_jumps() {
+    // A row changes only while it is out of sight, so no LED changes in one frame by more than the climb
+    // of the two fields makes of it: 1.5 * 255 * (8 / 256 * 170 + 24 / 256 * 86) / 128 = 40, and the roundings
+    static Fire fire;
+    rngState = 3;
+    fireLight(fire, FIRE_MAX_CELLS);
+    int places[4 * 9], heat[4 * 9];
+    for (int s = 0; s < 4; s++) {
+        for (int h = 0; h < 9; h++) places[s * 9 + h] = firePlaceOf(s * 1365, h * 255 / 8);
+    }
+    for (int i = 0; i < 36; i++) heat[i] = fireHeat(fire, places[i]);
+    int most = 0;
+    for (int f = 0; f < 9000; f++) {
+        fireRise(fire);
+        for (int i = 0; i < 36; i++) {
+            const int now = fireHeat(fire, places[i]);
+            const int step = now > heat[i] ? now - heat[i] : heat[i] - now;
+            if (step > most) most = step;
+            heat[i] = now;
+        }
+    }
+    TEST_ASSERT_TRUE(most <= 43);
+    TEST_ASSERT_TRUE(most >= 20); // and it does flicker
+}
+
+void test_fire_dies_out_towards_the_top() {
+    static Fire fire;
+    rngState = 4;
+    fireLight(fire, 8);
+    const int LEVELS = 6, FRAMES = 6000;
+    long sum[LEVELS] = { 0 }, lit[LEVELS] = { 0 };
+    int split = 0; // frames that have both a tongue and a gap half way up
+    for (int f = 0; f < FRAMES; f++) {
+        for (int l = 0; l < LEVELS; l++) {
+            int hot = 0, dark = 0;
+            for (int s = 0; s < 8; s++) {
+                const int heat = fireHeat(fire, firePlaceOf(s * 256, l * 51));
+                sum[l] += heat;
+                // from 102 on the colour is dark red at least, below 51 it is next to black
+                if (heat >= 102) { lit[l]++; hot++; }
+                if (heat < 51) dark++;
+            }
+            if (l == 3 && hot > 0 && dark > 0) split++;
+        }
+        fireRise(fire);
+    }
+    const long all = 8L * FRAMES;
+    for (int l = 1; l < LEVELS; l++) {
+        TEST_ASSERT_TRUE(sum[l] < sum[l - 1]);
+        TEST_ASSERT_TRUE(lit[l] < lit[l - 1]);
+    }
+    TEST_ASSERT_TRUE(lit[0] > all * 3 / 4);                    // the foot burns nearly everywhere
+    TEST_ASSERT_TRUE(sum[LEVELS - 1] < all * 16);              // the top is nearly always dark
+    TEST_ASSERT_TRUE(lit[LEVELS - 1] > 0);                     // but a strong tongue does get there
+    TEST_ASSERT_TRUE(split > FRAMES * 2 / 3);
+}
+
+void test_fire_colors_go_from_the_first_to_the_last() {
+    TEST_ASSERT_TRUE(sameColor(fireColors[0], fireColor(palFire, 0)));
+    TEST_ASSERT_TRUE(sameColor(fireColors[5], fireColor(palFire, 255)));
+    TEST_ASSERT_TRUE(sameColor(twoColors[0], fireColor(palTwo, 0)));
+    TEST_ASSERT_TRUE(sameColor(twoColors[1], fireColor(palTwo, 255)));
+    for (int heat = 0; heat < 256; heat++) {
+        // the same as the interpolation in floating point
+        const Color a = fireColor(palFire, (uint8_t)heat), b = palFire.getPalColor(heat / 255.0f);
+        TEST_ASSERT_INT_WITHIN(1, b.r, a.r);
+        TEST_ASSERT_INT_WITHIN(1, b.g, a.g);
+        TEST_ASSERT_INT_WITHIN(1, b.b, a.b);
+        if (heat > 0) { // the hotter, the brighter
+            const Color c = fireColor(palFire, (uint8_t)(heat - 1));
+            TEST_ASSERT_TRUE(a.r >= c.r && a.g >= c.g);
+        }
+    }
+}
+
+void test_fire_draws_every_led_by_its_place() {
+    static Fire fire;
+    rngState = 5;
+    fireLight(fire, 3);
+    int place[10];
+    for (int i = 0; i < 10; i++) place[i] = firePlaceOf(i * 70, i * 20);
+    Color out[11];
+    out[10] = Color(1, 2, 3);
+    fireDraw(fire, place, 10, palFire, out);
+    for (int i = 0; i < 10; i++) TEST_ASSERT_TRUE(sameColor(fireColor(palFire, fireHeat(fire, place[i])), out[i]));
+    TEST_ASSERT_TRUE(sameColor(Color(1, 2, 3), out[10]));
+}
+
 // ---------- painting ----------
 
 void test_paint_message_sets_the_colors_of_its_leds() {
@@ -2175,6 +2554,23 @@ int main(int argc, char **argv) {
     RUN_TEST(test_sweep_rise_ring_is_brightest_in_its_middle);
     RUN_TEST(test_sweep_rise_every_ring_keeps_its_color_all_the_way_up);
     RUN_TEST(test_sweep_rise_draws_with_any_palette);
+    RUN_TEST(test_sweep_shape_of_a_garland);
+    RUN_TEST(test_fire_cells_are_a_quarter_of_the_height_wide);
+    RUN_TEST(test_fire_places_on_a_tree_go_round_it);
+    RUN_TEST(test_fire_tongues_are_as_wide_with_a_lead_on_the_floor);
+    RUN_TEST(test_fire_places_on_a_narrow_curtain_go_across_it);
+    RUN_TEST(test_fire_places_on_a_wall_go_along_it);
+    RUN_TEST(test_fire_places_on_an_upright_line_are_one_tongue);
+    RUN_TEST(test_fire_garland_without_a_height_is_embers);
+    RUN_TEST(test_fire_field_is_smooth_between_its_cells);
+    RUN_TEST(test_fire_spots_climb_and_keep_their_heat);
+    RUN_TEST(test_fire_heat_is_that_of_the_rows_that_climb);
+    RUN_TEST(test_fire_has_no_seam_round_the_garland);
+    RUN_TEST(test_fire_is_lit_at_once_and_never_repeats);
+    RUN_TEST(test_fire_never_jumps);
+    RUN_TEST(test_fire_dies_out_towards_the_top);
+    RUN_TEST(test_fire_colors_go_from_the_first_to_the_last);
+    RUN_TEST(test_fire_draws_every_led_by_its_place);
     RUN_TEST(test_paint_message_sets_the_colors_of_its_leds);
     RUN_TEST(test_paint_message_of_another_form_is_refused);
     return UNITY_END();
