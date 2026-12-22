@@ -1,4 +1,5 @@
 #include <ArduinoJson.h>
+#include "backup.h"
 #include "fs_compat.h"
 #include "settings.h"
 #include "palette.h"
@@ -23,23 +24,35 @@ static String stringOr(JsonVariantConst v, const char* def) {
     return String(s);
 }
 
-// time of day stored as "HH:MM"; config files before it stored whole hours under a different key
-static int timeOr(JsonVariantConst v, JsonVariantConst legacyHour, int def) {
-    if (v.is<const char*>()) {
-        int t = parseTimeOfDay(v.as<const char*>());
-        return t >= 0 ? t : def;
-    }
-    if (!legacyHour.isNull()) {
-        int h = intOr(legacyHour, -1);
-        return (h >= 0 && h <= 23) ? h * 60 : def;
-    }
-    return def;
+// time of day stored as "HH:MM"
+static int timeOr(JsonVariantConst v, int def) {
+    if (!v.is<const char*>()) return def;
+    int t = parseTimeOfDay(v.as<const char*>());
+    return t >= 0 ? t : def;
 }
 
 static String timeString(int minutes) {
     char buf[6];
     formatTimeOfDay(minutes, buf);
     return String(buf);
+}
+
+// a whole hour under its old key becomes "HH:MM" under the new one, unless that is there already
+static void upgradeHour(JsonDocument& doc, const char* oldKey, const char* key) {
+    int hour = intOr(doc[oldKey], -1);
+    if (hour >= 0 && hour <= 23 && !doc[key].is<const char*>()) doc[key] = timeString(hour * 60);
+}
+
+// Brings an older config file to the layout of SETTINGS_VERSION, one version after another. The file itself gets
+// it with the next save.
+static void upgradeConfig(JsonDocument& doc) {
+    int version = intOr(doc["version"], 0);
+    if (version < 1) {
+        upgradeHour(doc, "nightStartHour", "nightStart");
+        upgradeHour(doc, "nightEndHour", "nightEnd");
+    }
+    // written by a newer firmware: the keys known here are read, the rest is lost with the next save
+    if (version > SETTINGS_VERSION) Serial.printf(PSTR("Config is of a newer version: %d\n"), version);
 }
 
 void Settings::validate() {
@@ -59,6 +72,47 @@ void Settings::validate() {
     if (nightBrightness < 0 || nightBrightness > 255) nightBrightness = NIGHT_BRIGHTNESS;
 }
 
+// takes over a config file that has been parsed; on an error the settings stay as they are, only validated
+static bool takeConfig(Settings& s, JsonDocument& doc, DeserializationError error) {
+    if (error) {
+        Serial.print(F("Config read error: ")); Serial.println(error.f_str());
+        s.validate();
+        return false;
+    }
+    upgradeConfig(doc);
+
+    s.leds = intOr(doc["leds"], s.leds);
+    s.brightness = intOr(doc["brightness"], s.brightness);
+    s.neofeature = intOr(doc["neofeature"], s.neofeature);
+    s.cycleSeconds = intOr(doc["cycleSeconds"], s.cycleSeconds);
+
+    s.disabledAnims = (uint16_t)intOr(doc["disabledAnims"], s.disabledAnims);
+    s.disabledPals = (uint16_t)intOr(doc["disabledPals"], s.disabledPals);
+
+    s.mqttHost = stringOr(doc["mqttHost"], "");
+    s.mqttPort = intOr(doc["mqttPort"], s.mqttPort);
+    s.mqttClientId = stringOr(doc["mqttClientId"], "");
+    s.mqttLogin = stringOr(doc["mqttLogin"], "");
+    s.mqttPass = stringOr(doc["mqttPass"], "");
+    s.mqttTopic = stringOr(doc["mqttTopic"], "");
+
+    s.nightEnabled = intOr(doc["nightEnabled"], s.nightEnabled ? 1 : 0) != 0;
+    s.nightStart = timeOr(doc["nightStart"], s.nightStart);
+    s.nightEnd = timeOr(doc["nightEnd"], s.nightEnd);
+    s.nightAnim = intOr(doc["nightAnim"], s.nightAnim);
+    s.nightBrightness = intOr(doc["nightBrightness"], s.nightBrightness);
+
+    s.validate();
+    Serial.println(F("Config loaded"));
+    return true;
+}
+
+bool Settings::loadFrom(const char* json, size_t size) {
+    JsonDocument doc;
+    DeserializationError error = deserializeJson(doc, json, size);
+    return takeConfig(*this, doc, error);
+}
+
 bool Settings::load() {
     File file = LIANA_FS.open(CONFIG_FILE_NAME, "r");
     if (!file) {
@@ -69,42 +123,14 @@ bool Settings::load() {
     JsonDocument doc;
     DeserializationError error = deserializeJson(doc, file);
     file.close();
-    if (error) {
-        Serial.print(F("Config read error: ")); Serial.println(error.f_str());
-        validate();
-        return false;
-    }
-
-    leds = intOr(doc["leds"], leds);
-    brightness = intOr(doc["brightness"], brightness);
-    neofeature = intOr(doc["neofeature"], neofeature);
-    cycleSeconds = intOr(doc["cycleSeconds"], cycleSeconds);
-
-    disabledAnims = (uint16_t)intOr(doc["disabledAnims"], disabledAnims);
-    disabledPals = (uint16_t)intOr(doc["disabledPals"], disabledPals);
-
-    mqttHost = stringOr(doc["mqttHost"], "");
-    mqttPort = intOr(doc["mqttPort"], mqttPort);
-    mqttClientId = stringOr(doc["mqttClientId"], "");
-    mqttLogin = stringOr(doc["mqttLogin"], "");
-    mqttPass = stringOr(doc["mqttPass"], "");
-    mqttTopic = stringOr(doc["mqttTopic"], "");
-
-    nightEnabled = intOr(doc["nightEnabled"], nightEnabled ? 1 : 0) != 0;
-    nightStart = timeOr(doc["nightStart"], doc["nightStartHour"], nightStart);
-    nightEnd = timeOr(doc["nightEnd"], doc["nightEndHour"], nightEnd);
-    nightAnim = intOr(doc["nightAnim"], nightAnim);
-    nightBrightness = intOr(doc["nightBrightness"], nightBrightness);
-
-    validate();
-    Serial.println(F("Config loaded"));
-    return true;
+    return takeConfig(*this, doc, error);
 }
 
 bool Settings::save() {
     validate();
 
     JsonDocument doc;
+    doc["version"] = SETTINGS_VERSION;
     doc["leds"] = leds;
     doc["brightness"] = brightness;
     doc["neofeature"] = neofeature;
@@ -147,6 +173,7 @@ bool Settings::save() {
         LIANA_FS.remove(CONFIG_TMP_FILE_NAME);
         return false;
     }
+    backupUpdate();
     return true;
 }
 

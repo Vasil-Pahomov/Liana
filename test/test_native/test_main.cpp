@@ -3,7 +3,8 @@
 // and the formats of the LED mapping mode (base64 frame mask, map file header, room for the map),
 // what the effects get of the LED map (positions of the LEDs, led_geometry.h),
 // the math of the effects that draw by those positions (sweep.h, fire.h),
-// and the message with the colors painted on the web page (paint.h).
+// the message with the colors painted on the web page (paint.h),
+// and the copy of the settings and the map outside the file system (backup_codec.h).
 #include <unity.h>
 #include <math.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include "sweep.h"
 #include "fire.h"
 #include "paint.h"
+#include "backup_codec.h"
 
 // the firmware defines these in Liana.cpp
 static unsigned int rngState = 12345;
@@ -2463,6 +2465,93 @@ void test_paint_message_of_another_form_is_refused() {
     TEST_ASSERT_FALSE(paintValid(far, sizeof(far), 1024));
 }
 
+// ---------- the copy of the settings and the map ----------
+
+// a copy of two files whose bytes are 1, 2, 3...; returns its size
+static uint32_t makeBackup(uint8_t* image, uint32_t configSize, uint32_t mapSize) {
+    uint32_t size = backupSize(configSize, mapSize);
+    memset(image, 0xAA, size); // what malloc() gives is not zeros
+    for (uint32_t i = 0; i < configSize + mapSize; i++) image[BACKUP_HEADER_SIZE + i] = (uint8_t)(i + 1);
+    backupSeal(image, configSize, mapSize);
+    return size;
+}
+
+void test_backup_crc_is_that_of_zip() {
+    const uint8_t text[] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    TEST_ASSERT_EQUAL_HEX32(0xCBF43926, backupCrc(0, text, sizeof(text)));
+    TEST_ASSERT_EQUAL_HEX32(0xCBF43926, backupCrc(backupCrc(0, text, 4), text + 4, 5)); // in pieces
+    TEST_ASSERT_EQUAL_HEX32(0, backupCrc(0, text, 0));
+}
+
+void test_backup_layout() {
+    uint8_t image[64];
+    TEST_ASSERT_EQUAL_UINT32(32, makeBackup(image, 7, 3));
+    const uint8_t header[] = { 'L', 'B', 'K', 'P', 1, 0, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0 };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(header, image, sizeof(header));
+    for (int i = 0; i < 10; i++) TEST_ASSERT_EQUAL_UINT8(i + 1, image[20 + i]);
+    TEST_ASSERT_EQUAL_UINT8(0, image[30]); // the padding, so that equal files make equal copies
+    TEST_ASSERT_EQUAL_UINT8(0, image[31]);
+    TEST_ASSERT_TRUE(backupValid(image, 32));
+
+    // whole words whatever the sizes are
+    TEST_ASSERT_EQUAL_UINT32(24, backupSize(1, 0));
+    TEST_ASSERT_EQUAL_UINT32(24, backupSize(4, 0));
+    TEST_ASSERT_EQUAL_UINT32(28, backupSize(4, 1));
+    // a sector of ESP8266 takes the settings and a map of 440 LEDs
+    TEST_ASSERT_TRUE(backupSize(500, 16 + 8 * 440) <= 4096);
+}
+
+void test_backup_any_broken_byte_is_noticed() {
+    uint8_t image[64];
+    uint32_t size = makeBackup(image, 13, 24);
+    for (uint32_t i = 0; i < size; i++) {
+        for (int bit = 0; bit < 8; bit++) {
+            image[i] ^= (uint8_t)(1 << bit);
+            TEST_ASSERT_FALSE(backupValid(image, size));
+            image[i] ^= (uint8_t)(1 << bit);
+        }
+    }
+    TEST_ASSERT_TRUE(backupValid(image, size));
+}
+
+void test_backup_cut_short_is_not_taken() {
+    uint8_t image[64], cut[64];
+    uint32_t size = makeBackup(image, 13, 24);
+    // the power went off while the flash, erased to 0xFF, was being written
+    for (uint32_t written = 0; written < size; written += 4) {
+        memset(cut, 0xFF, sizeof(cut));
+        memcpy(cut, image, written);
+        uint32_t told = backupHeaderSize(cut, sizeof(cut));
+        TEST_ASSERT_TRUE(told == 0 || told == size);
+        TEST_ASSERT_FALSE(told != 0 && backupValid(cut, told));
+    }
+}
+
+void test_backup_header_that_is_none() {
+    uint8_t image[64];
+    uint32_t size = makeBackup(image, 13, 24);
+    TEST_ASSERT_EQUAL_UINT32(size, backupHeaderSize(image, 4096));
+    TEST_ASSERT_EQUAL_UINT32(size, backupHeaderSize(image, size));
+    TEST_ASSERT_EQUAL_UINT32(0, backupHeaderSize(image, size - 1)); // does not fit
+    TEST_ASSERT_FALSE(backupValid(image, size - 4));
+    TEST_ASSERT_FALSE(backupValid(image, BACKUP_HEADER_SIZE - 1));
+
+    image[4] = BACKUP_VERSION + 1;
+    TEST_ASSERT_EQUAL_UINT32(0, backupHeaderSize(image, 4096));
+    image[4] = BACKUP_VERSION;
+    backupPut32(image + 8, 0); // no settings
+    TEST_ASSERT_EQUAL_UINT32(0, backupHeaderSize(image, 4096));
+    // sizes whose sum wraps around to something small
+    backupPut32(image + 8, 0xFFFFFFF0u);
+    backupPut32(image + 12, 0x20);
+    TEST_ASSERT_EQUAL_UINT32(0, backupHeaderSize(image, 4096));
+
+    memset(image, 0xFF, sizeof(image)); // erased flash
+    TEST_ASSERT_EQUAL_UINT32(0, backupHeaderSize(image, 4096));
+    memset(image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_UINT32(0, backupHeaderSize(image, 4096));
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     RUN_TEST(test_color_from_code);
@@ -2573,5 +2662,10 @@ int main(int argc, char **argv) {
     RUN_TEST(test_fire_draws_every_led_by_its_place);
     RUN_TEST(test_paint_message_sets_the_colors_of_its_leds);
     RUN_TEST(test_paint_message_of_another_form_is_refused);
+    RUN_TEST(test_backup_crc_is_that_of_zip);
+    RUN_TEST(test_backup_layout);
+    RUN_TEST(test_backup_any_broken_byte_is_noticed);
+    RUN_TEST(test_backup_cut_short_is_not_taken);
+    RUN_TEST(test_backup_header_that_is_none);
     return UNITY_END();
 }

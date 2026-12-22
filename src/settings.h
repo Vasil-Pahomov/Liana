@@ -4,7 +4,13 @@
 #include <Arduino.h>
 #include "config.h"
 
-// Runtime settings, persisted as JSON in CONFIG_FILE_NAME on the flash file system.
+// Version of the layout of the config file, its "version" key; files from before it have none and count as 0.
+// A new setting does not need a new version: a key missing in the file means the default. Raise it when what is
+// already stored changes its meaning or its key, and convert the old value in upgradeConfig() (settings.cpp).
+#define SETTINGS_VERSION 1
+
+// Runtime settings, persisted as JSON in CONFIG_FILE_NAME on the flash file system, with a copy outside it that
+// outlives an upload of the file system image (backup.h).
 // The initializers below are the defaults; they apply to keys missing in the file.
 // Changes made at runtime take effect without a restart: Player::applySettings() and mqttApplySettings().
 struct Settings {
@@ -43,8 +49,10 @@ struct Settings {
     void validate();
     // reads the file; on any error keeps the defaults and returns false
     bool load();
+    // the same from a config file that is in memory
+    bool loadFrom(const char* json, size_t size);
     // validates and writes the file (through a temporary copy, so a failed write keeps the old file);
-    // returns false when the file could not be written
+    // returns false when the file could not be written; updates the copy (backup.h) as well
     bool save();
 
     unsigned long cycleMs() const { return (unsigned long)cycleSeconds * 1000UL; }

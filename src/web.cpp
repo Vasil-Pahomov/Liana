@@ -14,6 +14,7 @@ WebServer webServer(HTTP_PORT);
 #include "fs_compat.h"
 #include "web.h"
 #include "settings.h"
+#include "backup.h"
 #include "ota.h"
 #include "api.h"
 #include "time_of_day.h"
@@ -284,6 +285,7 @@ static void webOnLedmapGet() {
 
 static void webOnLedmapDelete() {
   ledmapRemove();
+  backupUpdate(); //or the map would come back with the next upload of the file system image
   webServer.sendHeader("Cache-Control", "no-store");
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
@@ -358,6 +360,7 @@ static void webOnLedmapPost() {
     return;
   }
   Serial.printf(PSTR("LED map stored: %d LEDs\n"), count);
+  backupUpdate();
   char body[40];
   snprintf_P(body, sizeof(body), PSTR("{\"ok\":true,\"count\":%d}"), count);
   webServer.sendHeader("Cache-Control", "no-store");

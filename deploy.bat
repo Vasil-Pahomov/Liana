@@ -19,7 +19,8 @@ rem OTA notes: the firmware starts its OTA listener only after POST /ota (the "O
 rem web interface), and the unit reboots after every upload. So the script arms OTA before the
 rem firmware upload and once more before the file system upload, waiting for the unit to come
 rem back in between. The firmware goes first so that a file system of a new layout is written
-rem for the firmware that understands it.
+rem for the firmware that understands it, and so that it has copied the settings and the LED map
+rem out of the file system (src/backup.h) before the image erases them: it does so when it starts.
 rem ---------------------------------------------------------------------------
 
 cd /d "%~dp0"

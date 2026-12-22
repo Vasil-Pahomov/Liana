@@ -17,7 +17,7 @@
 
 #include "fs_compat.h"
 #include "config.h"
-#include "settings.h"
+#include "backup.h"
 #include "palette.h"
 #include "anim.h"
 #include "player.h"
@@ -41,7 +41,7 @@ void setup() {
   } else {
     Serial.println("File system FAILED");
   }
-  settings.load();
+  backupBegin(); // loads the settings
 
   wifiSetUp();
   mqttSetup();
