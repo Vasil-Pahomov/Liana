@@ -1,9 +1,9 @@
 <!DOCTYPE HTML>
-<html lang="ru-RU">
+<html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Рисование на ёлке</title>
+<title data-ru="Рисование на ёлке">Painting on the tree</title>
 <style>
 html, body { margin:0; height:100%; }
 body {
@@ -80,25 +80,26 @@ header { display:flex; justify-content:space-between; align-items:center; gap:.5
 	#colors { grid-template-columns:repeat(4, 1fr); }
 }
 </style>
-<script src="paint.js?v3"></script>
+<script src="lang.js?v1"></script>
+<script src="paint.js?v4"></script>
 </head>
 <body>
 	<header>
-		<a href="/">Назад</a>
-		<div id="brushes" role="radiogroup" aria-label="Ширина кисти"></div>
-		<button class="btn" id="clear" type="button" disabled>Очистить</button>
+		<a href="/" data-ru="Назад">Back</a>
+		<div id="brushes" role="radiogroup" aria-label="Brush width" data-ru-aria-label="Ширина кисти"></div>
+		<button class="btn" id="clear" type="button" disabled data-ru="Очистить">Clear</button>
 	</header>
 	<div id="view">
 		<canvas id="scene"></canvas>
-		<div id="note"><span id="noteText">Соединение...</span><button class="btn" id="show" type="button" style="display:none">Показать рисунок на ёлке</button></div>
+		<div id="note"><span id="noteText" data-ru="Соединение...">Connecting...</span><button class="btn" id="show" type="button" style="display:none" data-ru="Показать рисунок на ёлке">Show the picture on the tree</button></div>
 	</div>
 	<div id="tools">
 		<div id="turn">
 			<button class="btn" id="left" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M8 0v10L1 5z"/></svg></button>
-			<input id="angle" type="range" min="-180" max="180" step="1" value="0" autocomplete="off" aria-label="Поворот ёлки, градусы">
+			<input id="angle" type="range" min="-180" max="180" step="1" value="0" autocomplete="off" aria-label="Turn of the tree, degrees" data-ru-aria-label="Поворот ёлки, градусы">
 			<button class="btn" id="right" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 0v10l7-5z"/></svg></button>
 		</div>
-		<div id="colors" role="radiogroup" aria-label="Цвет кисти"></div>
+		<div id="colors" role="radiogroup" aria-label="Brush color" data-ru-aria-label="Цвет кисти"></div>
 	</div>
 </body>
 </html>

@@ -132,6 +132,10 @@ bool webFileRead(String path) {
     if (LIANA_FS.exists(minPath)) path = minPath;
   }
 
+  //the scripts and the styles are compressed in the image for a small file system (tools/fs_small.py);
+  //streamFile() tells the browser so when it sees the ".gz" of the name
+  if (!useTemplate && LIANA_FS.exists(path + ".gz")) path += ".gz";
+
   if (!LIANA_FS.exists(path)) {
     Serial.printf("Not found: '%s'\n", path.c_str());
     return false;
@@ -201,7 +205,12 @@ static void sendJson(void (*fill)(JsonObject)) {
 
 void webOnOTA(){
   otaBegin();
-  webServer.send(200, "text/html", "OTA is beginning <a href='/'>Home</a>");
+  //the texts are translated by lang.js, as in the pages of data/
+  webServer.send(200, "text/html", String(F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+    "<link rel='stylesheet' href='/s.css?v5'><script src='/lang.js?v1'></script></head><body>"
+    "<p data-ru='Модуль ждёт новую прошивку'>The unit is waiting for the new firmware</p>"
+    "<a href='/' data-ru='Домой'>Home</a></body></html>")));
 }
 
 //the setup page: saved to the flash and applied to the running strip, no restart needed
@@ -405,7 +414,10 @@ void webSetup() {
   webServer.on("/ota", HTTP_POST, webOnOTA);
   webServer.on("/time", HTTP_GET, webOnCurrentTime);
   webServer.on("/api/state", HTTP_GET, []() { sendJson(stateToJson); });
-  webServer.on("/api/catalog", HTTP_GET, []() { sendJson(catalogToJson); });
+  //the pages ask for the titles in their language, ?lang=en or ?lang=ru; Russian for a client that does not
+  webServer.on("/api/catalog", HTTP_GET, []() {
+    sendJson([](JsonObject obj) { catalogToJson(obj, webServer.arg("lang") == "en"); });
+  });
   webServer.on("/api/info", HTTP_GET, []() { sendJson(infoToJson); });
   webServer.on("/api/ledmap", HTTP_GET, webOnLedmapGet);
   webServer.on("/api/ledmap", HTTP_POST, webOnLedmapPost, webOnLedmapUpload);

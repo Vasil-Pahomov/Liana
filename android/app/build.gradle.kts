@@ -21,6 +21,13 @@ android {
         versionName = "0.1.0"
     }
 
+    androidResources {
+        // The languages of the app itself. The libraries bring theirs for dozens more, and Android would take such
+        // a language of the phone for a supported one: the app would be in English (values/) where the next
+        // language of the phone is Russian, with a few texts of the libraries in a third one.
+        localeFilters += listOf("en", "ru")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

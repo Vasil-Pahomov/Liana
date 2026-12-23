@@ -89,7 +89,8 @@ struct Palette
 struct PaletteInfo
 {
     const char* name;   // short technical name
-    const char* title;  // label shown in the UI
+    const char* title;  // label shown in the UI, in Russian...
+    const char* titleEn; // ...and in English
     Palette* palette;
 };
 

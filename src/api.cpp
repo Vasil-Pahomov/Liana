@@ -52,7 +52,7 @@ static const char* effectKind(int id)
     return "regular";
 }
 
-void catalogToJson(JsonObject obj)
+void catalogToJson(JsonObject obj, bool english)
 {
     // A unit that has no LED map and no room for one (docs/mapping.md, section 2.2) never gets the positions
     // of the LEDs. The effects that draw by them are left out there: nobody could ever select them. (The build
@@ -67,7 +67,7 @@ void catalogToJson(JsonObject obj)
         JsonObject e = effects.add<JsonObject>();
         e["id"] = info.id;
         e["name"] = info.name;
-        e["title"] = info.title;
+        e["title"] = english ? info.titleEn : info.title;
         e["kind"] = effectKind(info.id);
         // regular effects except the start one take part in random cycling (while they can play, see
         // "needsMap"), can be excluded from it by the user and can be the night effect
@@ -82,7 +82,7 @@ void catalogToJson(JsonObject obj)
         JsonObject p = palettes.add<JsonObject>();
         p["id"] = i;
         p["name"] = info.name;
-        p["title"] = info.title;
+        p["title"] = english ? info.titleEn : info.title;
         JsonArray colors = p["colors"].to<JsonArray>();
         for (int c = 0; c < info.palette->numColors; c++) {
             colors.add(colorToHex(info.palette->colors[c]));

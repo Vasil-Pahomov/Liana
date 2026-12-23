@@ -159,7 +159,7 @@
 // The default night effect, stars. It is also what the player falls back on when nothing else can play: at
 // night while the chosen night effect waits for the LED map, and in cycling when every effect the user has
 // left in it does (Player::nightAnim(), Player::cycleMask()). So it must be an effect of every build that
-// needs no LED map. data/setup.htm and the docs name it by its title, «Звёзды».
+// needs no LED map. data/setup.htm and the docs name it by its title, «Звёзды» ("Stars").
 #define NIGHT_ANIMATION_INDEX 5
 #define NIGHT_BRIGHTNESS 50
 

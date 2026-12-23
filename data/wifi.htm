@@ -5,16 +5,32 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 	<meta charset="utf-8"/>
 	<link rel="stylesheet" type="text/css" href="s.css?v1">
-	<title>Настройки WiFi</title>
+	<script src="lang.js?v1"></script>
+	<title data-ru="Настройки WiFi">WiFi settings</title>
 	<script>
 		function g(i){return document.getElementById(i);};
-		function p(t,l){if(confirm(t)) window.location=l;};
 		function E(s){return document.createElement(s)};
+		// The answers of these commands are in English only, so the page shows its own text instead. It is there at
+		// once: the unit may leave the network before it answers.
+		function send(l,t,b){
+			var r=new XMLHttpRequest();
+			g('msg').textContent=t;
+			// the access point: "access point: <name>"
+			r.onload=function(){if(l=='/wifi/ap') g('msg').textContent=t+r.responseText.split(': ').slice(1).join(': ');};
+			r.open(b?"POST":"GET",l,true);
+			if(b) r.setRequestHeader("Content-Type","application/x-www-form-urlencoded");
+			r.send(b);
+		};
+		function join(){
+			send('/wifi/connect',tr("Connecting to the network...","Подключение к сети..."),
+				"n="+encodeURIComponent(g('s').value)+"&p="+encodeURIComponent(g('p').value));
+			return false;
+		};
 		var S="setAttribute",A="appendChild",H="innerHTML",X,wl;
 		function scan(){
 			if(X) return;
 			X=new XMLHttpRequest(),wl=document.getElementById('wl');
-			wl[H]="Сканирование...";
+			wl[H]=tr("Scanning...","Сканирование...");
 			X.onreadystatechange=function(){
 				if (this.readyState==4&&this.status==200) {
 					X=0;
@@ -39,26 +55,23 @@
 
 <body>
 	<div style='text-align:left;display:inline-block;width:320px;padding:5px'>
-		<button onclick="scan()">&#x21bb; Сканировать</button>
+		<button onclick="scan()" data-ru="&#x21bb; Сканировать">&#x21bb; Scan</button>
 		<p id='wl'></p>
-		<form method='post' action='/wifi/connect'>
-			<input id='s' name='n' length=32 placeholder='ID сети'>
+		<form method='post' action='/wifi/connect' onsubmit='return join()'>
+			<input id='s' name='n' length=32 placeholder='Network name (SSID)' data-ru-placeholder='ID сети'>
 			<br>
-			<input id='p' name='p' length=64 type='password' placeholder='пароль'>
+			<input id='p' name='p' length=64 type='password' placeholder='password' data-ru-placeholder='пароль'>
 			<br>
 			<br>
-			<button type='submit'>Подключить</button>
+			<button type='submit' data-ru='Подключить'>Connect</button>
 		</form>
+		<p id='msg' style='min-height:1.2em'></p>
+		<button onclick="if(confirm(tr('Start the access point?','Запустить точку доступа?'))) send('/wifi/ap',tr('Access point: ','Точка доступа: '))" data-ru="Точка доступа">Access point</button>
 		<br>
+		<button onclick="if(confirm(tr('Restart the unit?','Перезагрузить контроллер?'))) send('/wifi/rst',tr('The unit is restarting...','Модуль перезагружается...'))" data-ru="Перезагрузка">Restart</button>
 		<br>
-		<button onclick="p('Запустить WPS?','/wifi/wps')">Настройка WPS</button>
-		<br>
-		<button onclick="p('Запустить точку доступа?','/wifi/ap')">Точка доступа</button>
-		<br>
-		<button onclick="p('Перезагрузить контроллер?','/wifi/rst')">Перезагрузка</button>
-		<br>
-		<a href="javascript:history.back()">Назад</a> | 
-		<a href="/">Домой</a>
+		<a href="javascript:history.back()" data-ru="Назад">Back</a> | 
+		<a href="/" data-ru="Домой">Home</a>
 	</div>
 </body>
 

@@ -15,7 +15,9 @@ const PAINT_MSG_TYPE = 0x50; // src/paint.h
 const PAINT_RECORD_SIZE = 5;
 
 // the brushes to choose from: 10, 20 and 40% of the height of the model across
-const BRUSHES = [[0.05, 'Узкая кисть'], [0.1, 'Средняя кисть'], [0.2, 'Широкая кисть']];
+const BRUSHES = [
+	[0.05, tr('Narrow brush', 'Узкая кисть')], [0.1, tr('Medium brush', 'Средняя кисть')], [0.2, tr('Wide brush', 'Широкая кисть')]
+];
 const BRUSH_CORE = 0.5;      // part of the radius where the paint replaces what was there; farther out they mix
 
 const FLOW_TIME = 3;         // after a stroke its paint flows down the tree for this many seconds...
@@ -25,10 +27,14 @@ const TURN_SPEED = 90;       // degrees a second: an arrow held down turns the m
 const TURN_RAMP = 1;         // ...in this many seconds
 
 const PALETTE = [
-	['#FF0000', 'Красный'], ['#FF5000', 'Оранжевый'], ['#FFA000', 'Янтарный'], ['#FFFF00', 'Жёлтый'],
-	['#80FF00', 'Салатовый'], ['#00FF00', 'Зелёный'], ['#00FF80', 'Мятный'], ['#00FFFF', 'Голубой'],
-	['#0080FF', 'Лазурный'], ['#0000FF', 'Синий'], ['#8000FF', 'Фиолетовый'], ['#FF00FF', 'Пурпурный'],
-	['#FF0080', 'Малиновый'], ['#FFB060', 'Тёплый белый'], ['#FFFFFF', 'Белый'], ['#000000', 'Чёрный: стереть']
+	['#FF0000', tr('Red', 'Красный')], ['#FF5000', tr('Orange', 'Оранжевый')],
+	['#FFA000', tr('Amber', 'Янтарный')], ['#FFFF00', tr('Yellow', 'Жёлтый')],
+	['#80FF00', tr('Lime', 'Салатовый')], ['#00FF00', tr('Green', 'Зелёный')],
+	['#00FF80', tr('Mint', 'Мятный')], ['#00FFFF', tr('Cyan', 'Голубой')],
+	['#0080FF', tr('Azure', 'Лазурный')], ['#0000FF', tr('Blue', 'Синий')],
+	['#8000FF', tr('Violet', 'Фиолетовый')], ['#FF00FF', tr('Magenta', 'Пурпурный')],
+	['#FF0080', tr('Raspberry', 'Малиновый')], ['#FFB060', tr('Warm white', 'Тёплый белый')],
+	['#FFFFFF', tr('White', 'Белый')], ['#000000', tr('Black: wipe off', 'Чёрный: стереть')]
 ];
 
 const ROWS = 128;            // the radius of the model is tabulated at ROWS + 1 heights
@@ -852,15 +858,15 @@ function canPaint() { return connected && ready && state !== null && state.anim 
 // the note over the model and what can be pressed now
 function refresh() {
 	let text = '', offer = false;
-	if (gl === null) text = 'Браузер не поддерживает WebGL: модель не показать.';
-	else if (!connected || state === null) text = failure || 'Соединение...';
-	else if (state.ledsOk === false) text = 'Лента не работает: не хватает памяти на столько светодиодов.';
-	else if (!state.mapUsable) text = 'Для рисования нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.';
+	if (gl === null) text = tr('The browser does not support WebGL: the model cannot be shown.', 'Браузер не поддерживает WebGL: модель не показать.');
+	else if (!connected || state === null) text = failure || tr('Connecting...', 'Соединение...');
+	else if (state.ledsOk === false) text = tr('The strip does not work: there is not enough memory for so many LEDs.', 'Лента не работает: не хватает памяти на столько светодиодов.');
+	else if (!state.mapUsable) text = tr('Painting needs the 3D map of the garland, which the Liana Mapper app makes.', 'Для рисования нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.');
 	else if (failure) text = failure;
-	else if (!ready) text = 'Загрузка модели...';
+	else if (!ready) text = tr('Loading the model...', 'Загрузка модели...');
 	else if (state.anim !== paintId) {
-		text = state.mapping ? 'Идёт съёмка карты гирлянды, рисунок прервёт её.'
-			: state.on ? 'На ёлке сейчас другой эффект.' : 'Гирлянда выключена.';
+		text = state.mapping ? tr('The garland is being mapped, the picture will stop that.', 'Идёт съёмка карты гирлянды, рисунок прервёт её.')
+			: state.on ? tr('Another effect is on the tree now.', 'На ёлке сейчас другой эффект.') : tr('The garland is off.', 'Гирлянда выключена.');
 		offer = true;
 	}
 	byId('note').style.display = text ? '' : 'none';
@@ -887,7 +893,7 @@ function connect() {
 		} else if (msg.type === 'paint' && msg.error) {
 			// what is on the screen is not on the garland: back to what is
 			dropPicture();
-			failure = msg.error === 'memory' ? 'Модулю не хватает памяти для рисунка.' : 'Модуль не принял рисунок.';
+			failure = msg.error === 'memory' ? tr('The unit has not enough memory for the picture.', 'Модулю не хватает памяти для рисунка.') : tr('The unit did not accept the picture.', 'Модуль не принял рисунок.');
 			refresh();
 		}
 	};
@@ -895,7 +901,7 @@ function connect() {
 		connected = false;
 		state = null;
 		dropPicture(); // what was on its way may not have come
-		failure = 'Нет соединения, повтор...';
+		failure = tr('No connection, retrying...', 'Нет соединения, повтор...');
 		refresh();
 		window.setTimeout(connect, 1000);
 	};
@@ -908,7 +914,7 @@ function loadCatalog() {
 	}).then(function(cat) {
 		const effect = cat.effects.find(function(e) { return e.kind === 'paint'; });
 		if (!effect) {
-			failure = 'Модуль не поддерживает рисование: обновите его прошивку.';
+			failure = tr('The unit does not support painting: update its firmware.', 'Модуль не поддерживает рисование: обновите его прошивку.');
 			refresh();
 			return;
 		}
@@ -917,7 +923,7 @@ function loadCatalog() {
 		window.setInterval(function() { send({cmd: 'info'}); }, INFO_MS);
 	}).catch(function(err) {
 		console.log('Catalog error: ' + err);
-		failure = 'Нет связи с модулем, повтор...';
+		failure = tr('The unit does not answer, retrying...', 'Нет связи с модулем, повтор...');
 		refresh();
 		window.setTimeout(loadCatalog, 2000);
 	});
@@ -1035,7 +1041,7 @@ function addChoice(box, name, choose) {
 }
 
 function clearPicture() {
-	if (!window.confirm('Стереть весь рисунок?')) return;
+	if (!window.confirm(tr('Wipe off the whole picture?', 'Стереть весь рисунок?'))) return;
 	if (!canPaint()) return; // the question may have been open for long
 	dryAll();
 	unsent.clear();

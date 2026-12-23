@@ -4,38 +4,39 @@
 <head>
 	<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 	<meta charset="utf-8"/>
-	<title>Настройки MQTT</title>
+	<title data-ru="Настройки MQTT">MQTT settings</title>
 	<link rel="stylesheet" type="text/css" href="s.css?v1">
+	<script src="lang.js?v1"></script>
 </head>
 
 <body>
 	<div style='text-align:left;display:inline-block;width:320px;padding:5px'>
 		<form method='post' action='/mqtt'>
-			<label>Хост сервера
-				<input id='mqttHost' name='mqttHost' placeholder='Хост сервера' value='{{mqttHost}}'>
+			<label data-ru="Хост сервера">Server host
+				<input id='mqttHost' name='mqttHost' placeholder='Server host' data-ru-placeholder='Хост сервера' value='{{mqttHost}}'>
 			</label>
-			<label>Порт сервера
+			<label data-ru="Порт сервера">Server port
 				<input id='mqttPort' name='mqttPort' type='number' min='1' max='65535' placeholder='1883' value='{{mqttPort}}'>
 			</label>
-			<label>Логин
-				<input id='mqttLogin' name='mqttLogin' placeholder='Логин' value='{{mqttLogin}}'>
+			<label data-ru="Логин">Login
+				<input id='mqttLogin' name='mqttLogin' placeholder='Login' data-ru-placeholder='Логин' value='{{mqttLogin}}'>
 			</label>
-			<label>Пароль
-				<input id='mqttPass' name='mqttPass' placeholder='Пароль' value='{{mqttPass}}'>
+			<label data-ru="Пароль">Password
+				<input id='mqttPass' name='mqttPass' placeholder='Password' data-ru-placeholder='Пароль' value='{{mqttPass}}'>
 			</label>
-			<label>Топик
-				<input id='mqttTopic' name='mqttTopic' placeholder='Топик' value='{{mqttTopic}}'>
+			<label data-ru="Топик">Topic
+				<input id='mqttTopic' name='mqttTopic' placeholder='Topic' data-ru-placeholder='Топик' value='{{mqttTopic}}'>
 			</label>
-			<label>ID клиента
-				<input id='mqttClientID' name='mqttClientId' placeholder='ID клиента' value='{{mqttClientId}}'>
+			<label data-ru="ID клиента">Client ID
+				<input id='mqttClientID' name='mqttClientId' placeholder='Client ID' data-ru-placeholder='ID клиента' value='{{mqttClientId}}'>
 			</label>
 			<br><br>
 
-			<button type='submit'>Применить</button>
+			<button type='submit' data-ru='Применить'>Apply</button>
 		</form>
 		<br>
-		<a href="javascript:history.back()">Назад</a> | 
-		<a href="/">Домой</a>
+		<a href="javascript:history.back()" data-ru="Назад">Back</a> | 
+		<a href="/" data-ru="Домой">Home</a>
 	</div>
 </body>
 

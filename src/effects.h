@@ -124,7 +124,8 @@ typedef Effect* (*EffectFactory)();
 struct EffectInfo {
     uint8_t id;                  // index used by the UI, WebSocket, MQTT and the config masks
     const char* name;            // short technical name
-    const char* title;           // label shown in the UI
+    const char* title;           // label shown in the UI, in Russian...
+    const char* titleEn;         // ...and in English
     EffectFactory create;
     // true: the effect draws by the positions of the LEDs and can be selected only while the engine has them
     // from a stored LED map (Player::available()), so setUp() and run() always see geo->mapped. Even then the

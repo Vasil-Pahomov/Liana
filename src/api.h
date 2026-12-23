@@ -15,8 +15,8 @@ void stateToJson(JsonObject obj);
 // Effects and palettes with ids, names, UI titles and palette colors; of an effect also kind, cyclable and
 // needsMap (it can be selected only while mapUsable of the state is true, and a cyclable one takes part in
 // cycling only then). A unit that has no LED map and no room for one leaves the effects with needsMap out,
-// and a build with SUPPORT_MAP_EFFECTS=0 has none.
-void catalogToJson(JsonObject obj);
+// and a build with SUPPORT_MAP_EFFECTS=0 has none. The titles are in one language, Russian or English.
+void catalogToJson(JsonObject obj, bool english);
 
 // What the LED mapper app asks before anything else (docs/mapping.md 2.2): device ("liana"), api, name (the
 // host name), fw, leds, maxLeds, brightness (the configured one: the highest level of a mapping frame), ws

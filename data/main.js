@@ -14,18 +14,24 @@ const SOLID_WHITE_ZONE = 0.07;  // part of the wheel radius around the center th
 const SAVE_MESSAGE_MS = 5000;     // how long a success message stays
 const RESTART_MESSAGE_MS = 30000; // the restart message goes away by itself if the reconnect is not seen
 const OK_COLOR = '#4c4';
-const NOMEM_TEXT = 'Лента не работает: не хватает памяти на столько светодиодов, уменьшите их число на странице «Лента»';
+const NOMEM_TEXT = tr('The strip does not work: there is not enough memory for so many LEDs, reduce their number on the “Strip” page',
+	'Лента не работает: не хватает памяти на столько светодиодов, уменьшите их число на странице «Лента»');
 
 // outcome of a settings form: the firmware redirects here with ?saved=<outcome> (see src/web.cpp)
 const SAVE_MESSAGES = {
-	ok: {text: 'Настройки сохранены и применены', color: OK_COLOR, hideMs: SAVE_MESSAGE_MS},
-	unsaved: {text: 'Настройки применены, но не записаны во флеш: после перезагрузки вернутся прежние', color: 'red'},
-	restart: {text: 'Настройки сохранены. Для новых параметров ленты не хватило памяти, модуль перезагружается...',
+	ok: {text: tr('The settings are saved and applied', 'Настройки сохранены и применены'), color: OK_COLOR, hideMs: SAVE_MESSAGE_MS},
+	unsaved: {text: tr('The settings are applied but not written to the flash: the old ones will be back after a restart',
+		'Настройки применены, но не записаны во флеш: после перезагрузки вернутся прежние'), color: 'red'},
+	restart: {text: tr('The settings are saved. There was not enough memory for the new strip parameters, the unit is restarting...',
+		'Настройки сохранены. Для новых параметров ленты не хватило памяти, модуль перезагружается...'),
 		color: 'orange', restart: true},
-	restartold: {text: 'Для новых параметров ленты не хватило памяти, а записать настройки во флеш не удалось: ' +
-		'модуль перезагружается с прежними...', color: 'red', restart: true},
+	restartold: {text: tr('There was not enough memory for the new strip parameters, and the settings could not be written ' +
+		'to the flash: the unit is restarting with the old ones...',
+		'Для новых параметров ленты не хватило памяти, а записать настройки во флеш не удалось: ' +
+		'модуль перезагружается с прежними...'), color: 'red', restart: true},
 	nomem: {text: NOMEM_TEXT, color: 'red'},
-	nomemunsaved: {text: NOMEM_TEXT + '. Настройки не записаны во флеш: после перезагрузки вернутся прежние', color: 'red'}
+	nomemunsaved: {text: NOMEM_TEXT + tr('. The settings are not written to the flash: the old ones will be back after a restart',
+		'. Настройки не записаны во флеш: после перезагрузки вернутся прежние'), color: 'red'}
 };
 
 let msgKey = null;            // what #savemsg shows now
@@ -145,15 +151,18 @@ function applyState(s) {
 		const ctl = byId('a' + e.id);
 		if (!ctl) continue;
 		const noMap = e.needsMap === true && !s.mapUsable;
-		if (noMap) noMapTitles.push('«' + e.title + '»');
+		if (noMap) noMapTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
 		if (e.cyclable || e.needsMap) {
 			ctl.disabled = noMap || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
 		}
 	}
 	const hint = byId('nomapmsg');
-	hint.textContent = noMapTitles.length === 0 ? '' :
-		(noMapTitles.length === 1 ? 'Эффекту ' : 'Эффектам ') + noMapTitles.join(', ') +
-		' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.';
+	const titles = noMapTitles.join(', ');
+	const one = noMapTitles.length === 1;
+	hint.textContent = titles === '' ? '' : tr(
+		(one ? 'The effect ' + titles + ' needs' : 'The effects ' + titles + ' need') +
+		' the 3D map of the garland, which the Liana Mapper app makes.',
+		(one ? 'Эффекту ' : 'Эффектам ') + titles + ' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.');
 	hint.style.display = noMapTitles.length > 0 ? '' : 'none';
 	for (const p of catalog.palettes) {
 		const ctl = byId('p' + p.id);
@@ -428,7 +437,7 @@ function keepAlive() {
 
 function connectws() {
 	wsconn = new WebSocket(ESP_WS, ['arduino']);
-	byId('dscon').innerText = 'Соединение...';
+	byId('dscon').innerText = tr('Connecting...', 'Соединение...');
 	wsconn.onopen = function () {
 		send({cmd: 'info'});
 		byId('dscon').style.display = 'none';
@@ -454,13 +463,13 @@ function connectws() {
 		if (restartExpected) restartSeen = true;
 		byId('dscon').style.display = '';
 		byId('allc').style.display = 'none';
-		byId('dscon').innerText = 'Нет соединения, повтор...';
+		byId('dscon').innerText = tr('No connection, retrying...', 'Нет соединения, повтор...');
 		window.setTimeout(connectws, 1000);
 	};
 }
 
 function loadCatalog() {
-	fetch('/api/catalog', {cache: 'no-cache'})
+	fetch('/api/catalog?lang=' + LANG, {cache: 'no-cache'})
 		.then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
 		.then(function(cat) {
 			catalog = cat;
@@ -471,7 +480,7 @@ function loadCatalog() {
 		.catch(function(err) {
 			// the announced restart came before the page got connected
 			if (restartExpected) restartSeen = true;
-			byId('dscon').innerText = 'Нет связи с модулем, повтор...';
+			byId('dscon').innerText = tr('The unit does not answer, retrying...', 'Нет связи с модулем, повтор...');
 			console.log('Catalog error: ' + err);
 			window.setTimeout(loadCatalog, 2000);
 		});
@@ -531,7 +540,7 @@ function showLedsState(s) {
 function onReconnected() {
 	if (restartExpected && restartSeen) {
 		restartExpected = false;
-		showMessage('restarted', 'Модуль перезагружен', OK_COLOR, SAVE_MESSAGE_MS);
+		showMessage('restarted', tr('The unit has restarted', 'Модуль перезагружен'), OK_COLOR, SAVE_MESSAGE_MS);
 	}
 }
 

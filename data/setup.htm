@@ -4,8 +4,9 @@
 <head>
 	<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 	<meta charset="utf-8"/>
-	<title>Настройки гирлянды</title>
+	<title data-ru="Настройки гирлянды">Garland settings</title>
 	<link rel="stylesheet" type="text/css" href="s.css?v2">
+	<script src="lang.js?v1"></script>
 	<script>
 document.addEventListener("DOMContentLoaded", start);
 
@@ -18,7 +19,7 @@ function start() {
 // the night effect list comes from the firmware catalog; until it loads (or if it fails)
 // the select holds only the current effect number, so the form still submits it unchanged
 function loadNightEffects() {
-	fetch('/api/catalog')
+	fetch('/api/catalog?lang=' + LANG)
 		.then(function (r) { return r.json(); })
 		.then(function (cat) {
 			const sel = document.getElementById('nightAnim');
@@ -28,7 +29,7 @@ function loadNightEffects() {
 				if (!e.cyclable) continue;
 				const opt = document.createElement('option');
 				opt.value = e.id;
-				opt.textContent = e.title + (e.needsMap ? ' (по карте)' : '');
+				opt.textContent = e.title + (e.needsMap ? tr(' (3D map)', ' (по карте)') : '');
 				if (e.needsMap) document.getElementById('nightMap').style.display = '';
 				sel.appendChild(opt);
 			}
@@ -44,18 +45,18 @@ function loadNightEffects() {
 <body>
 	<div style='text-align:left;display:inline-block;width:320px;padding:5px'>
 		<form method='post' action='/setup'>
-			<label>Яркость (1..255)
-				<input type='number' min='1' max='255' id='brigthness' name='brightness' placeholder='Яркость' value='{{brightness}}'>
+			<label data-ru="Яркость (1..255)">Brightness (1..255)
+				<input type='number' min='1' max='255' id='brigthness' name='brightness' placeholder='Brightness' data-ru-placeholder='Яркость' value='{{brightness}}'>
 			</label>
 			<br><hr>
-			<label>Смена эффекта или палитры, сек (5..3600)
+			<label data-ru="Смена эффекта или палитры, сек (5..3600)">Effect or palette change interval, sec (5..3600)
 				<input type='number' min='5' max='3600' name='cycleSeconds' value='{{cycleSeconds}}'>
 			</label>
 			<br><hr>
-			<label>К-во светодиодов
-				<input type='number' min='1' max='1024' id='leds' name='leds' placeholder='К-во светодиодов' value='{{leds}}'>
+			<label data-ru="К-во светодиодов">Number of LEDs
+				<input type='number' min='1' max='1024' id='leds' name='leds' placeholder='Number of LEDs' data-ru-placeholder='К-во светодиодов' value='{{leds}}'>
 			</label>
-			<label>Конфигурация LED
+			<label data-ru="Конфигурация LED">LED type
 				<select id="neofeature" name="neofeature">
 					<option value="0">RGB</option>
 					<option value="1">GRB</option>
@@ -67,29 +68,29 @@ function loadNightEffects() {
 				</select>
 			</label>
 			<br><hr>
-			<label><input type='checkbox' id='nightEnabled' name='nightEnabled' value='1'>Ночной режим</label>
-			<label>Начало (ЧЧ:ММ)
+			<label data-ru='Ночной режим'><input type='checkbox' id='nightEnabled' name='nightEnabled' value='1'>Night mode</label>
+			<label data-ru="Начало (ЧЧ:ММ)">Start (HH:MM)
 				<input type='time' name='nightStart' value='{{nightStart}}' required>
 			</label>
-			<label>Конец (ЧЧ:ММ)
+			<label data-ru="Конец (ЧЧ:ММ)">End (HH:MM)
 				<input type='time' name='nightEnd' value='{{nightEnd}}' required>
 			</label>
-			<label>Эффект ночью
+			<label data-ru="Эффект ночью">Effect at night
 				<select id='nightAnim' name='nightAnim'>
 					<option value='{{nightAnim}}'>{{nightAnim}}</option>
 				</select>
 			</label>
-			<div id='nightMap' style='display:none;font-size:.8em'>Эффект «по карте» играет, пока модуль использует 3D-карту гирлянды; без неё ночью — «Звёзды».</div>
-			<label>Яркость ночью (0..255)
+			<div id='nightMap' style='display:none;font-size:.8em' data-ru='Эффект «по карте» играет, пока модуль использует 3D-карту гирлянды; без неё ночью — «Звёзды».'>An effect marked “3D map” plays while the unit uses the 3D map of the garland; without the map “Stars” play at night.</div>
+			<label data-ru="Яркость ночью (0..255)">Brightness at night (0..255)
 				<input type='number' min='0' max='255' name='nightBrightness' value='{{nightBrightness}}'>
 			</label>
 			<br><br>
 
-			<button type='submit'>Применить</button>
+			<button type='submit' data-ru='Применить'>Apply</button>
 		</form>
 		<br>
-		<a href="javascript:history.back()">Назад</a> |
-		<a href="/">Домой</a>
+		<a href="javascript:history.back()" data-ru="Назад">Back</a> |
+		<a href="/" data-ru="Домой">Home</a>
 	</div>
 </body>
 

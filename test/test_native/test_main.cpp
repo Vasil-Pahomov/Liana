@@ -643,7 +643,7 @@ void test_lfs_blocks_capacity() {
     TEST_ASSERT_EQUAL_UINT32(8188, lfsBlocksCapacity(2, 4096));
     TEST_ASSERT_EQUAL_UINT32(12276, lfsBlocksCapacity(3, 4096));
     TEST_ASSERT_EQUAL_UINT32(16368, lfsBlocksCapacity(4, 4096));
-    TEST_ASSERT_EQUAL_UINT32(20452, lfsBlocksCapacity(5, 4096)); // main.js on esp01s must stay below this
+    TEST_ASSERT_EQUAL_UINT32(20452, lfsBlocksCapacity(5, 4096));
     TEST_ASSERT_EQUAL_UINT32(16380, lfsBlocksCapacity(2, 8192));
 
     TEST_ASSERT_EQUAL_UINT32(0, lfsFileBlocks(0, 4096, 0));
