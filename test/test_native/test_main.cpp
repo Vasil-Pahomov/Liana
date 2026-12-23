@@ -1287,6 +1287,45 @@ void test_sweep_rings_field_follows_the_height() {
     TEST_ASSERT_EQUAL_MEMORY(field, twisted, sizeof(field));
 }
 
+void test_sweep_run_goes_by_the_height_only_where_there_is_one() {
+    LedPos pos[TREE_LEDS];
+    makeTree(pos, TREE_LEDS, 8);
+    LedGeometry g;
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    TEST_ASSERT_TRUE(sweepHasHeight(g));
+
+    // the guess of a conic tree has heights as well, but nobody has measured them
+    geoFillCone(pos, TREE_LEDS);
+    geoFinish(g, pos, TREE_LEDS, false, false);
+    TEST_ASSERT_FALSE(sweepHasHeight(g));
+
+    // a level garland: its heights are the noise of the map
+    LedPos level[] = { { 10, 128, 0, 128 }, { 90, 128, 3, 128 }, { 170, 128, 1, 0 }, { 250, 128, 7, 0 } };
+    geoFinish(g, level, 4, true, false);
+    TEST_ASSERT_FALSE(sweepHasHeight(g));
+}
+
+void test_sweep_wire_field_draws_as_the_run_always_did() {
+    // the run without a map used to walk the palette in floating point, wrapping at 256
+    const int n = 300;
+    static int field[n];
+    static Color out[n];
+    const int incs[] = { 1, 3, 8, -1, -5, -8 };
+    for (int inc : incs) {
+        for (int pos = 0; pos < 256; pos += 51) {
+            sweepWireField(inc, field, n);
+            sweepPalette(field, n, (uint16_t)-(pos * 256), palStripes, out);
+            int p = pos;
+            for (int i = 0; i < n; i++) {
+                TEST_ASSERT_TRUE(sameColor(palStripes.getPalColorCycle((float)p / 256), out[i]));
+                p += inc;
+                if (p >= 256) p -= 256;
+                else if (p < 0) p += 256;
+            }
+        }
+    }
+}
+
 void test_sweep_wave_field_follows_x() {
     // the box is not about the axis: the places are counted from its own left edge
     LedPos pos[] = { { 40, 128, 0, 128 }, { 90, 130, 50, 128 }, { 140, 126, 100, 0 }, { 240, 128, 30, 0 } };
@@ -2640,6 +2679,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_geo_load_reports_a_failed_read);
     RUN_TEST(test_geo_load_is_the_same_through_any_buffer);
     RUN_TEST(test_sweep_rings_field_follows_the_height);
+    RUN_TEST(test_sweep_run_goes_by_the_height_only_where_there_is_one);
+    RUN_TEST(test_sweep_wire_field_draws_as_the_run_always_did);
     RUN_TEST(test_sweep_wave_field_follows_x);
     RUN_TEST(test_sweep_spin_field_goes_round_without_a_seam);
     RUN_TEST(test_sweep_garland_without_an_extent_changes_as_one);

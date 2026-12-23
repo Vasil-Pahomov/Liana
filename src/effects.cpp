@@ -23,7 +23,8 @@ const EffectInfo EFFECTS[] = {
     { 8,                     "pulse",     "Пульс",     createEffectPulse,     false },
     { 9,                     "static",    "Статика",   createEffectStatic,    false },
 #if SUPPORT_MAP_EFFECTS
-    { 10,                    "rings",     "Кольца",    createEffectRings,     true },
+    // 10 was "rings", which "run" has become on a mapped garland. The id stays free: the ids are in the saved
+    // settings and in the MQTT commands of the users.
     { 11,                    "wave",      "Волна",     createEffectWave,      true },
     { 12,                    "spin",      "Вращение",  createEffectSpin,      true },
     { 13,                    "rise",      "Подъём",    createEffectRise,      true },

@@ -137,7 +137,7 @@ struct EffectInfo {
 };
 
 // The registry. Regular effects have ids 0..ANIM_COUNT-1, special ones use ANIMATION_*_INDEX. An id may have
-// no effect in a build: those that draw by the LED map are left out with SUPPORT_MAP_EFFECTS=0.
+// no effect: 10 is not used any more, and those that draw by the LED map are left out with SUPPORT_MAP_EFFECTS=0.
 // NIGHT_ANIMATION_INDEX is always there and needs no map: the player falls back on it.
 extern const EffectInfo EFFECTS[];
 extern const int EFFECT_COUNT;
@@ -150,7 +150,7 @@ const EffectInfo* findEffect(int id);
 // is valid here; whether it can play now is told by Player::available(), and Player::select() checks that.
 bool isValidAnimIndex(int animIndex);
 
-// factories, one per effect source file (anim_sweep.cpp has four)
+// factories, one per effect source file (anim_sweep.cpp has three)
 Effect* createEffectStart();
 Effect* createEffectRun();
 Effect* createEffectPixieDust();
@@ -161,7 +161,6 @@ Effect* createEffectSpread();
 Effect* createEffectFly();
 Effect* createEffectPulse();
 Effect* createEffectStatic();
-Effect* createEffectRings();
 Effect* createEffectWave();
 Effect* createEffectSpin();
 Effect* createEffectRise();

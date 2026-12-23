@@ -1,19 +1,18 @@
 #include "effects.h"
 #include "sweep.h"
 
-// Four of the effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md,
-// section 9.4): rings, wave, spin and rise. Each is one pattern that repeats along a direction of the garland
+// Three of the effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md,
+// section 9.4): wave, spin and rise. Each is one pattern that repeats along a direction of the garland
 // and moves along it; the math is in sweep.h. All of them need the map (EffectInfo::needsMap), so the positions
 // never change under them and the places found in setUp() hold for every frame.
 
 // The phase added in one frame (FRAME_MS), of SWEEP_PERIOD. All of them divide the period, so the picture
 // repeats exactly.
-#define SWEEP_RINGS_STEP 256 // the palette passes a LED in 256 frames, 5.1 s
-#define SWEEP_WAVE_STEP 256
-#define SWEEP_SPIN_STEP 128  // a turn in 512 frames, 10.2 s: at the foot of a tree about as fast as the rings climb
+#define SWEEP_WAVE_STEP 256  // the palette passes a LED in 256 frames, 5.1 s, as in the effect "run"
+#define SWEEP_SPIN_STEP 128  // a turn in 512 frames, 10.2 s: at the foot of a tree about as fast as the bands of "run"
 #define SWEEP_RISE_STEP 512  // for each ring over the height: a ring climbs the garland in 128 frames, 2.6 s
 
-// "rings", "wave" and "spin": the palette laid along the height, across, or round the axis, moving either way
+// "wave" and "spin": the palette laid across or round the axis, moving either way
 class EffectSweep : public Effect {
     const SweepKind kind;
     uint16_t phase = 0; // how far the palette has moved within a period
@@ -24,17 +23,10 @@ public:
 
     void setUp() override {
         int twist = 0;
-        switch (kind) {
-            case SWEEP_WAVE:
-                step = SWEEP_WAVE_STEP;
-                break;
-            case SWEEP_SPIN:
-                step = SWEEP_SPIN_STEP;
-                twist = (int)(rngb() % 3) - 1; // upright bands, or a helix that climbs one way or the other
-                break;
-            default:
-                step = SWEEP_RINGS_STEP;
-                break;
+        step = SWEEP_WAVE_STEP;
+        if (kind == SWEEP_SPIN) {
+            step = SWEEP_SPIN_STEP;
+            twist = (int)(rngb() % 3) - 1; // upright bands, or a helix that climbs one way or the other
         }
         if (rngb() & 0x01) step = -step;
         phase = 0;
@@ -70,7 +62,6 @@ public:
     }
 };
 
-Effect* createEffectRings() { return new EffectSweep(SWEEP_RINGS); }
 Effect* createEffectWave() { return new EffectSweep(SWEEP_WAVE); }
 Effect* createEffectSpin() { return new EffectSweep(SWEEP_SPIN); }
 Effect* createEffectRise() { return new EffectRise(); }

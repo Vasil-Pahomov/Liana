@@ -6,9 +6,10 @@
 #include "palette.h"
 #include "led_geometry.h"
 
-// The math of the effects "rings", "wave", "spin" and "rise" (docs/mapping.md, section 9.4): a pattern
+// The math of the effects "run", "wave", "spin" and "rise" (docs/mapping.md, section 9.4): a pattern
 // that repeats along one direction of the garland and moves along it. The place of every LED along that
-// direction is found once, when the effect starts; a frame then costs a subtraction and a colour per LED,
+// direction is found once, when the effect starts (by "run", which may lose the map while it plays, in every
+// frame: a multiplication per LED); a frame then costs a subtraction and a colour per LED,
 // in whole numbers and with no division per LED (the rise takes a remainder for each ring in sight, two or
 // three a frame): an ESP8266 has neither an FPU nor a divider, and there may be 1024 LEDs at 50 frames a
 // second.
@@ -26,11 +27,11 @@
 // of 1024 (a good map is within 1.5% of the height as a median, docs/mapping.md, section 8). A garland
 // thinner than 8% of its height, a pole say, is an upright line for these effects; one lower than 8% of
 // its length (5.5% when it runs at 45 degrees to the axes of the map), icicles with short drops or shallow
-// swags, has no height for the rings and the rise, and changes colour in them as a whole.
+// swags, has no height: the run goes along its wire instead, and the rise changes its colour as a whole.
 #define SWEEP_MIN_EXTENT 20
 
 enum SweepKind {
-    SWEEP_RINGS, // the palette by the height: horizontal bands that move up or down
+    SWEEP_RINGS, // the palette by the height: horizontal bands that move up or down (the effect "run")
     SWEEP_WAVE,  // the palette across, by x: upright bands that move to the right or to the left
     SWEEP_SPIN   // the palette round the axis, by the azimuth; with a twist the bands are a helix
 };
@@ -48,6 +49,11 @@ inline int32_t sweepShare(int32_t value, int32_t extent) {
 inline int32_t sweepHeight(const LedGeometry& geo, int i) {
     if (geo.zMax < SWEEP_MIN_EXTENT) return 0;
     return (int32_t)geo.height(i) * 257; // LedGeometry has done the division
+}
+
+// Whether the palette can be laid along the height: the positions are those of a map, and the garland has one
+inline bool sweepHasHeight(const LedGeometry& geo) {
+    return geo.mapped && geo.zMax >= SWEEP_MIN_EXTENT;
 }
 
 // How the wire goes round the axis of the garland from its first LED to its last, in 1/256 of a turn:
@@ -255,6 +261,12 @@ inline void sweepField(const LedGeometry& geo, SweepKind kind, int twist, int* f
             }
             return;
     }
+}
+
+// The places along the wire, for a garland whose shape is not known: `inc` is the way from a LED to the next
+// one in 1/256 of a period, negative to lay the pattern from the last LED to the first
+inline void sweepWireField(int inc, int* field, int count) {
+    for (int i = 0; i < count; i++) field[i] = i * inc * (int)(SWEEP_PERIOD / 256);
 }
 
 // ---------- the palette kinds ----------
