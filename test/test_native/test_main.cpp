@@ -2405,8 +2405,6 @@ void test_fire_dies_out_towards_the_top() {
 void test_fire_colors_go_from_the_first_to_the_last() {
     TEST_ASSERT_TRUE(sameColor(fireColors[0], fireColor(palFire, 0)));
     TEST_ASSERT_TRUE(sameColor(fireColors[5], fireColor(palFire, 255)));
-    TEST_ASSERT_TRUE(sameColor(twoColors[0], fireColor(palTwo, 0)));
-    TEST_ASSERT_TRUE(sameColor(twoColors[1], fireColor(palTwo, 255)));
     for (int heat = 0; heat < 256; heat++) {
         // the same as the interpolation in floating point
         const Color a = fireColor(palFire, (uint8_t)heat), b = palFire.getPalColor(heat / 255.0f);
@@ -2416,6 +2414,26 @@ void test_fire_colors_go_from_the_first_to_the_last() {
         if (heat > 0) { // the hotter, the brighter
             const Color c = fireColor(palFire, (uint8_t)(heat - 1));
             TEST_ASSERT_TRUE(a.r >= c.r && a.g >= c.g);
+        }
+    }
+}
+
+void test_fire_of_any_palette_comes_out_of_the_dark() {
+    // these start with a colour, so the first one is reached at FIRE_GLOW and is not there from the start
+    Palette* palettes[] = { &pal, &palStripes, &palTwo };
+    for (Palette* p : palettes) {
+        const Color first = p->colors[0];
+        TEST_ASSERT_TRUE(sameColor(Color(), fireColor(*p, 0)));
+        TEST_ASSERT_TRUE(sameColor(first, fireColor(*p, FIRE_GLOW)));
+        TEST_ASSERT_TRUE(sameColor(p->colors[p->numColors - 1], fireColor(*p, 255)));
+        for (int heat = 0; heat < 256; heat++) {
+            const Color a = fireColor(*p, (uint8_t)heat);
+            const Color b = heat < FIRE_GLOW ? Color().interpolate(first, (float)heat / FIRE_GLOW)
+                                             : p->getPalColor((float)(heat - FIRE_GLOW) / (255 - FIRE_GLOW));
+            // the step of the palette is rounded down: up to 0.2 % of the way, times the number of the colours
+            TEST_ASSERT_INT_WITHIN(8, b.r, a.r);
+            TEST_ASSERT_INT_WITHIN(8, b.g, a.g);
+            TEST_ASSERT_INT_WITHIN(8, b.b, a.b);
         }
     }
 }
@@ -2659,6 +2677,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_fire_never_jumps);
     RUN_TEST(test_fire_dies_out_towards_the_top);
     RUN_TEST(test_fire_colors_go_from_the_first_to_the_last);
+    RUN_TEST(test_fire_of_any_palette_comes_out_of_the_dark);
     RUN_TEST(test_fire_draws_every_led_by_its_place);
     RUN_TEST(test_paint_message_sets_the_colors_of_its_leds);
     RUN_TEST(test_paint_message_of_another_form_is_refused);

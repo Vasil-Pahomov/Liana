@@ -45,6 +45,10 @@
 // embers that flare up and go dim
 #define FIRE_EMBERS 90
 
+// The heat at which a flame has the first colour of the palette in full, unless the palette starts with black;
+// see fireColor()
+#define FIRE_GLOW 96
+
 struct Fire {
     uint8_t broad[FIRE_ROWS][FIRE_MAX_CELLS];
     uint8_t fine[FIRE_ROWS][FIRE_MAX_FINE];
@@ -166,11 +170,24 @@ inline uint8_t fireHeat(const Fire& fire, int place) {
 
 // ---------- a frame ----------
 
-// The colour of the heat: the first colour of the palette at 0, the last at 255; two colours at least
+// The colour of the heat: black at 0, the last colour of the palette at 255; two colours at least.
+// A flame needs the dark, or there are no tongues, only a garland lit all over. A palette that starts with
+// black, as "fire" does, has it and is laid over all of the heat. For any other one the heat up to FIRE_GLOW
+// is a way out of the dark to its first colour, and the palette is laid over the rest.
 inline Color fireColor(const Palette& palette, uint8_t heat) {
     if (heat == 255) return palette.colors[palette.numColors - 1];
+    const Color& first = palette.colors[0];
+    uint32_t s;
+    if (first.r == 0 && first.g == 0 && first.b == 0) {
+        s = (uint32_t)heat * (65536 / 255);
+    } else if (heat < FIRE_GLOW) {
+        const uint32_t k = (uint32_t)heat * (65536 / FIRE_GLOW);
+        return Color((uint8_t)((first.r * k) >> 16), (uint8_t)((first.g * k) >> 16), (uint8_t)((first.b * k) >> 16));
+    } else {
+        s = (uint32_t)(heat - FIRE_GLOW) * (65536 / (255 - FIRE_GLOW));
+    }
     // the number of the colour in the high 16 bits, the way from it to the next one in the low 16
-    const uint32_t s = (uint32_t)heat * 257u * (uint32_t)(palette.numColors - 1);
+    s *= (uint32_t)(palette.numColors - 1);
     const Color& a = palette.colors[s >> 16];
     const Color& b = palette.colors[(s >> 16) + 1];
     const uint32_t t = s & 0xFFFF, u = 65536 - t;

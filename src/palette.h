@@ -96,6 +96,4 @@ struct PaletteInfo
 extern const PaletteInfo PALETTES[];
 extern const int PALETTE_COUNT;
 
-extern Palette PalFire; // the one the "fire" effect always burns with
-
 #endif

@@ -3,8 +3,8 @@
 
 // "fire": tongues of flame rush from the foot of the garland to its top and die out on the way; the math is in
 // fire.h. It needs the map (EffectInfo::needsMap), so the places found in setUp() hold for every frame.
-// It burns in the colours of a fire whatever palette is chosen: flames of the other ones are no fire. PalFire
-// goes from black, no heat, to yellow, which is what it needs.
+// It burns in the colours of the chosen palette: the first one at the tips of the tongues, the last one where it
+// is the hottest. The palette "fire" gives the colours of a real fire.
 class EffectFire : public Effect {
     Fire fire;
 
@@ -14,7 +14,7 @@ public:
     }
 
     void run() override {
-        fireDraw(fire, seq, ledsNum, PalFire, leds);
+        fireDraw(fire, seq, ledsNum, *palette, leds);
         fireRise(fire);
     }
 };
