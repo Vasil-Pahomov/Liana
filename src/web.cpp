@@ -17,7 +17,6 @@ WebServer webServer(HTTP_PORT);
 #include "backup.h"
 #include "ota.h"
 #include "api.h"
-#include "time_of_day.h"
 #include "player.h"
 #include "anim.h"
 #include "mqtt.h"
@@ -177,19 +176,13 @@ static int argInt(const char* name, int current) {
   return value.length() > 0 ? value.toInt() : current;
 }
 
-//time of day form field "HH:MM"; a missing or unparsable field keeps the current value
-static int argTime(const char* name, int current) {
-  int t = parseTimeOfDay(webServer.arg(name).c_str());
-  return t >= 0 ? t : current;
-}
-
 static void sendJson(void (*fill)(JsonObject)) {
   JsonDocument doc;
   fill(doc.to<JsonObject>());
   String out;
   // Short of memory the document drops what does not fit, and the String stops growing: the page would get
   // a JSON that is valid but incomplete, or one cut in the middle. An error instead (the main page asks
-  // again, the setup page keeps the night effect it has). The size is that of the String itself:
+  // again, the schedule page offers to). The size is that of the String itself:
   // serializeJson() counts what its writer reports, and the writer of a String reports a character it
   // could not add as written when the character came in a run (a number, true, false, null); its last
   // flush, in its destructor, comes after the count.
@@ -208,7 +201,7 @@ void webOnOTA(){
   //the texts are translated by lang.js, as in the pages of data/
   webServer.send(200, "text/html", String(F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-    "<link rel='stylesheet' href='/s.css?v5'><script src='/lang.js?v1'></script></head><body>"
+    "<link rel='stylesheet' href='/s.css?v8'><script src='/lang.js?v1'></script></head><body>"
     "<p data-ru='Модуль ждёт новую прошивку'>The unit is waiting for the new firmware</p>"
     "<a href='/' data-ru='Домой'>Home</a></body></html>")));
 }
@@ -217,14 +210,8 @@ void webOnOTA(){
 void webOnSetup() {
   Settings before = settings;
   settings.leds = argInt("leds", settings.leds);
-  settings.brightness = argInt("brightness", settings.brightness);
   settings.neofeature = argInt("neofeature", settings.neofeature);
   settings.cycleSeconds = argInt("cycleSeconds", settings.cycleSeconds);
-  settings.nightEnabled = webServer.hasArg("nightEnabled"); //an unchecked checkbox is not sent at all
-  settings.nightStart = argTime("nightStart", settings.nightStart);
-  settings.nightEnd = argTime("nightEnd", settings.nightEnd);
-  settings.nightAnim = argInt("nightAnim", settings.nightAnim);
-  settings.nightBrightness = argInt("nightBrightness", settings.nightBrightness);
   settings.validate();
 
   bool saved = settings.save();
@@ -242,9 +229,9 @@ void webOnSetup() {
   //applySettings() has notified before the restart was (un)scheduled; "restarting" in the state tells
   //the other open pages that the stopped strip is not a lack of memory to report
   wsNotify(-1);
-  Serial.printf("Setup %s: leds=%d, brightness=%d, neofeature=%d, cycle=%ds, night=%d, applied=%d\n",
-    saved ? "saved" : "NOT saved", settings.leds, settings.brightness, settings.neofeature,
-    settings.cycleSeconds, settings.nightEnabled, (int)applied);
+  Serial.printf("Setup %s: leds=%d, neofeature=%d, cycle=%ds, applied=%d\n",
+    saved ? "saved" : "NOT saved", settings.leds, settings.neofeature,
+    settings.cycleSeconds, (int)applied);
   const char* outcome;
   switch (applied) {
     case Player::NEEDS_RESTART: outcome = saved ? "restart" : "restartold"; break;
@@ -279,6 +266,23 @@ static void sendApiError(int code, const char* error) {
   snprintf_P(body, sizeof(body), PSTR("{\"error\":\"%s\"}"), error);
   webServer.sendHeader("Cache-Control", "no-store");
   webServer.send(code, "application/json", body);
+}
+
+//the schedule page: the whole schedule as GET /api/schedule gives it, saved and applied at once
+static void webOnSchedulePost() {
+  JsonDocument doc;
+  Settings before = settings;
+  //the servers of both cores keep a body that is not a form under this name
+  if (deserializeJson(doc, webServer.arg("plain")) || !scheduleFromJson(doc, settings.schedule) || !settings.validate()) {
+    settings = before;
+    sendApiError(400, "format");
+    return;
+  }
+  bool saved = settings.save();
+  player.applySchedule(before.schedule);
+  Serial.printf(PSTR("Schedule %s: %d intervals\n"), saved ? "saved" : "NOT saved", settings.schedule.count);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json", saved ? "{\"ok\":true}" : "{\"ok\":true,\"unsaved\":true}");
 }
 
 static void webOnLedmapGet() {
@@ -392,7 +396,7 @@ static void webOnPaintGet() {
 }
 #endif
 
-//diagnostics: local time as the night mode sees it
+//diagnostics: local time as the schedule sees it
 void webOnCurrentTime() {
   String resp = tz.dateTime();
   resp += (timeStatus() == timeSet) ? F(" (time synced)") : F(" (time NOT synced)");
@@ -418,6 +422,8 @@ void webSetup() {
   webServer.on("/api/catalog", HTTP_GET, []() {
     sendJson([](JsonObject obj) { catalogToJson(obj, webServer.arg("lang") == "en"); });
   });
+  webServer.on("/api/schedule", HTTP_GET, []() { sendJson(scheduleToJson); });
+  webServer.on("/api/schedule", HTTP_POST, webOnSchedulePost);
   webServer.on("/api/info", HTTP_GET, []() { sendJson(infoToJson); });
   webServer.on("/api/ledmap", HTTP_GET, webOnLedmapGet);
   webServer.on("/api/ledmap", HTTP_POST, webOnLedmapPost, webOnLedmapUpload);

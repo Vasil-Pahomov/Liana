@@ -8,7 +8,7 @@
 ;   -DWIFI_AP_SSID=\"Lamp\"                      setup AP name prefix (Lamp-<MAC tail> instead of Liana-<MAC tail>)
 ;   -DMDNS_NAME=\"lamp\"                         mDNS name prefix (lamp-<mac tail>.local instead of liana-<mac tail>.local)
 ;   -DOTA_PASSWORD=\"secret\"                    OTA password (default is in src/ota.h)
-;   -DNIGHT_MODE_ENABLED=0                       night mode off unless enabled in config.json
+;   -DNIGHT_MODE_ENABLED=0                       no night in the default schedule
 ; A flag of one board goes to build_src_flags in the section of that board (SUPPORT_MAP_EFFECTS of esp01s in
 ; platformio.ini); never add a build_flags line to such a section, it would replace this one. A build_src_flags
 ; line written in this file for a board replaces the one platformio.ini has for it, so repeat its flags:

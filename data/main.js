@@ -4,7 +4,7 @@
 // (paint.htm), "magic" follows the orientation of the device, "solid color" shows a color wheel and two switches.
 
 const ESP_WS = "ws://" + location.hostname + ":81/";
-const LONG_PRESS_MS = 1000;   // long press on an effect/palette excludes it from random cycling
+const LONG_PRESS_MS = 1000;   // long press on an effect/palette excludes it from random cycling in the interval of the schedule it is now
 const POINT_INTERVAL_MS = 50; // throttle of orientation messages for the "magic" effect
 const MAGIC_KIND = "magic";
 const SOLID_KIND = "solid";
@@ -132,6 +132,14 @@ function renderCatalog(cat) {
 
 // --- state from the firmware ---
 
+// the interval of the schedule it is now: what is excluded below is excluded in it only
+function showInterval(s) {
+	const box = byId('ivl');
+	const cut = typeof s.from === 'number'; // not when the interval is the whole day
+	box.style.display = cut ? '' : 'none';
+	if (cut) box.firstChild.textContent = tr('Interval ', 'Интервал ') + clock(s.from) + ' – ' + clock(s.to);
+}
+
 function applyState(s) {
 	byId('onBox').checked = s.on;
 	byId('mainControls').style.display = s.on ? '' : 'none';
@@ -143,6 +151,7 @@ function applyState(s) {
 	if (palctl) palctl.checked = true;
 
 	lastState = s;
+	showInterval(s);
 
 	// An effect that draws by the positions of the LEDs cannot be selected without the map of the mapper app.
 	// Its button is grey like that of an effect excluded from cycling, so the hint names it.

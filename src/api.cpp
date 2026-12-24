@@ -29,7 +29,14 @@ void stateToJson(JsonObject obj)
     obj["disabledAnims"] = s.disabledAnims;
     obj["disabledPals"] = s.disabledPals;
     obj["brightness"] = s.brightness;
-    obj["night"] = s.nightActive;
+    // the interval of the schedule it is now, for which disabledAnims and disabledPals are; without its borders
+    // when it is the whole day
+    const Schedule& schedule = settings.schedule;
+    obj["interval"] = s.interval;
+    if (schedule.count > 1) {
+        obj["from"] = schedule.at[s.interval].start;
+        obj["to"] = scheduleEnd(schedule, s.interval);
+    }
     obj["ledsOk"] = s.ledsOk;
     obj["restarting"] = restartPending();
     obj["mapping"] = s.mapping;
@@ -70,7 +77,7 @@ void catalogToJson(JsonObject obj, bool english)
         e["title"] = english ? info.titleEn : info.title;
         e["kind"] = effectKind(info.id);
         // regular effects except the start one take part in random cycling (while they can play, see
-        // "needsMap"), can be excluded from it by the user and can be the night effect
+        // "needsMap") and can be excluded from it in every interval of the schedule
         e["cyclable"] = (info.id > ANIMATION_START_INDEX && info.id < ANIM_COUNT);
         // can be selected only while "mapUsable" of the state is true
         e["needsMap"] = info.needsMap;
@@ -90,6 +97,52 @@ void catalogToJson(JsonObject obj, bool english)
     }
 }
 
+void scheduleToJson(JsonObject obj)
+{
+    // the page draws the time by itself from here on
+    obj["now"] = player.minuteNow();
+    obj["max"] = SCHEDULE_MAX;
+    JsonArray rows = obj["intervals"].to<JsonArray>();
+    for (int i = 0; i < settings.schedule.count; i++) {
+        const ScheduleInterval& row = settings.schedule.at[i];
+        JsonObject o = rows.add<JsonObject>();
+        o["from"] = row.start;
+        o["on"] = row.on;
+        o["brightness"] = row.brightness;
+        o["disabledAnims"] = row.disabledAnims;
+        o["disabledPals"] = row.disabledPals;
+    }
+}
+
+// an integer of the range, or false
+static bool readInt(JsonVariantConst v, int min, int max, int& to)
+{
+    if (!v.is<int>()) return false;
+    to = v.as<int>();
+    return to >= min && to <= max;
+}
+
+bool scheduleFromJson(JsonVariantConst doc, Schedule& schedule)
+{
+    JsonArrayConst rows = doc["intervals"];
+    if (rows.isNull() || rows.size() < 1 || rows.size() > SCHEDULE_MAX) return false;
+    schedule.count = 0;
+    for (JsonVariantConst o : rows) {
+        int from, brightness, anims, pals;
+        if (!readInt(o["from"], 0, MINUTES_PER_DAY - 1, from) || !o["on"].is<bool>()
+            || !readInt(o["brightness"], 1, 255, brightness)
+            || !readInt(o["disabledAnims"], 0, 0xFFFF, anims)
+            || !readInt(o["disabledPals"], 0, 0xFFFF, pals)) return false;
+        ScheduleInterval& row = schedule.at[schedule.count++];
+        row.start = (int16_t)from;
+        row.on = o["on"].as<bool>();
+        row.brightness = (uint8_t)brightness;
+        row.disabledAnims = (uint16_t)anims;
+        row.disabledPals = (uint16_t)pals;
+    }
+    return true;
+}
+
 void infoToJson(JsonObject obj)
 {
     obj["device"] = "liana";
@@ -98,7 +151,7 @@ void infoToJson(JsonObject obj)
     obj["fw"] = FIRMWARE_ID;
     obj["leds"] = settings.leds;
     obj["maxLeds"] = MAXLEDS;
-    obj["brightness"] = settings.brightness;
+    obj["brightness"] = scheduleMaxBrightness(settings.schedule);
     obj["ws"] = WS_PORT;
     obj["mapping"] = player.mapping();
     LedmapInfo info = ledmapInfo();

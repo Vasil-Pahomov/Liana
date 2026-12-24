@@ -9,6 +9,9 @@ const LANG = (navigator.languages || [navigator.language || '']).map(function(ta
 
 function tr(en, ru) { return LANG === 'ru' ? ru : en; }
 
+// The time of day, in minutes: 24 hours whatever the language
+function clock(m) { return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); }
+
 document.addEventListener('DOMContentLoaded', function() {
 	document.documentElement.lang = LANG;
 	if (LANG !== 'ru') return;

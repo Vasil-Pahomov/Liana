@@ -8,7 +8,7 @@
 // branches it sits, and is drawn there; the surface between the LEDs takes its color from the nearest of them.
 
 const WS_URL = 'ws://' + location.hostname + ':81/';
-const INFO_MS = 5000;        // the state is asked for this often; at night that also keeps the picture on the garland
+const INFO_MS = 5000;        // the state is asked for this often
 const SEND_MS = 50;          // at most one message with colors in this time...
 const SEND_LEDS = 100;       // ...with at most this many LEDs: it fits one TCP segment of an ESP8266 (536 bytes)
 const PAINT_MSG_TYPE = 0x50; // src/paint.h

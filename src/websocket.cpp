@@ -139,7 +139,7 @@ private:
 LianaWsServer webSocket(WS_PORT);
 
 /* Messages are JSON objects.
- * Server -> client:  {"type":"state", "anim":N, "pal":N, "on":bool, "disabledAnims":mask, "disabledPals":mask, "brightness":N, "night":bool, "ledsOk":bool, "restarting":bool,
+ * Server -> client:  {"type":"state", "anim":N, "pal":N, "on":bool, "disabledAnims":mask, "disabledPals":mask, "brightness":N, "interval":N, "from":minute, "to":minute, "ledsOk":bool, "restarting":bool,
  *                     "mapping":bool, "mapUsable":bool, "solid":{"color":"#RRGGBB", "flicker":bool, "sparks":bool}}
  *                    "mapUsable": the effects have the positions of the LEDs from the stored LED map; an effect with
  *                    "needsMap" of /api/catalog can be selected only then, otherwise "set" with it changes nothing
@@ -166,7 +166,7 @@ LianaWsServer webSocket(WS_PORT);
  *                    {"cmd":"map", "op":"hold"}                        - keep the mode on without changing the strip
  *                    {"cmd":"map", "op":"end"}                         - leave the mode
  * Server -> client:  {"type":"map", "op":"begin", "ok":true, "leds":N, "maxLevel":N, "showMs":N, "timeoutMs":N}
- *                    {"type":"map", "op":"begin", "ok":false, "error":"ota"|"nostrip"|"dark"}
+ *                    {"type":"map", "op":"begin", "ok":false, "error":"ota"|"nostrip"}
  *                    {"type":"map", "op":"frame", "seq":N, "ok":true}  - sent when the strip driver has taken the frame;
  *                                                                       "showMs" later every LED shows it
  *                    {"type":"map", "op":"frame", "seq":N, "ok":false, "error":"inactive"|"owner"|"mask"}

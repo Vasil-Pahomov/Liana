@@ -70,7 +70,6 @@ void Anim::begin()
         Serial.println(F("NIGHT_ANIMATION_INDEX must be an effect that needs no LED map"));
     }
 
-    outBrightness = settings.brightness;
     if (!allocate(settings.leds, settings.neofeature)) {
         Serial.println(F("Not enough memory for the LED buffers"));
     }

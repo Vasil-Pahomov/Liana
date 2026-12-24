@@ -132,7 +132,7 @@ struct EffectInfo {
     // garland may have no width, depth or height (xMin == xMax, yMin == yMax, zMax == 0: all the LEDs on one
     // line or at one height), so an effect must not divide by an extent of the box without checking it.
     // A regular effect (1..ANIM_COUNT-1) may need the map as well: the player never picks by itself what
-    // cannot play (random cycling, the night effect, see Player::available()). The web page shows an effect
+    // cannot play (random cycling, see Player::available()). The web page shows an effect
     // excluded from cycling and one without a map alike, and tells below the list which ones wait for the map.
     bool needsMap;
 };

@@ -1,5 +1,5 @@
 // Host-side unit tests (pio test -e native) for the Arduino-free parts of the firmware:
-// color math, palette interpolation, enable masks, the random cycling choice, time-of-day helpers
+// color math, palette interpolation, enable masks, the random cycling choice, time-of-day helpers, the daily schedule
 // and the formats of the LED mapping mode (base64 frame mask, map file header, room for the map),
 // what the effects get of the LED map (positions of the LEDs, led_geometry.h),
 // the math of the effects that draw by those positions (sweep.h, fire.h),
@@ -13,6 +13,7 @@
 #include "enable_mask.h"
 #include "cycling.h"
 #include "time_of_day.h"
+#include "schedule.h"
 #include "map_codec.h"
 #include "led_geometry.h"
 #include "sweep.h"
@@ -345,29 +346,186 @@ void test_format_time_of_day() {
     TEST_ASSERT_EQUAL_INT(21 * 60 + 5, parseTimeOfDay("21:05"));
 }
 
-void test_daily_window_same_day() {
-    // 08:30..17:45
-    TEST_ASSERT_FALSE(isInDailyWindow(8 * 60 + 29, 8 * 60 + 30, 17 * 60 + 45));
-    TEST_ASSERT_TRUE(isInDailyWindow(8 * 60 + 30, 8 * 60 + 30, 17 * 60 + 45));
-    TEST_ASSERT_TRUE(isInDailyWindow(17 * 60 + 44, 8 * 60 + 30, 17 * 60 + 45));
-    TEST_ASSERT_FALSE(isInDailyWindow(17 * 60 + 45, 8 * 60 + 30, 17 * 60 + 45));
+// ---------- Schedule ----------
+
+static const uint16_t ALL_ANIMS = 0x7BFE, ALL_PALS = 0x07FF; // what there is: effects 1-9 and 11-14, palettes 0-10
+
+static Schedule scheduleOf(int count, const int* starts) {
+    Schedule s = {};
+    s.count = (uint8_t)count;
+    for (int i = 0; i < count; i++) {
+        s.at[i].start = (int16_t)starts[i];
+        s.at[i].on = true;
+        s.at[i].brightness = (uint8_t)(10 * (i + 1));
+    }
+    return s;
 }
 
-void test_daily_window_crosses_midnight() {
-    // 21:15..06:30
-    int from = 21 * 60 + 15, to = 6 * 60 + 30;
-    TEST_ASSERT_FALSE(isInDailyWindow(21 * 60 + 14, from, to));
-    TEST_ASSERT_TRUE(isInDailyWindow(21 * 60 + 15, from, to));
-    TEST_ASSERT_TRUE(isInDailyWindow(23 * 60 + 59, from, to));
-    TEST_ASSERT_TRUE(isInDailyWindow(0, from, to));
-    TEST_ASSERT_TRUE(isInDailyWindow(6 * 60 + 29, from, to));
-    TEST_ASSERT_FALSE(isInDailyWindow(6 * 60 + 30, from, to));
-    TEST_ASSERT_FALSE(isInDailyWindow(12 * 60, from, to));
+void test_schedule_whole_day_is_one_interval() {
+    const int starts[] = { 0 };
+    Schedule s = scheduleOf(1, starts);
+    TEST_ASSERT_EQUAL_INT(0, scheduleAt(s, 0));
+    TEST_ASSERT_EQUAL_INT(0, scheduleAt(s, 23 * 60 + 59));
+    TEST_ASSERT_EQUAL_INT(24 * 60, scheduleLength(s, 0));
 }
 
-void test_daily_window_empty() {
-    TEST_ASSERT_FALSE(isInDailyWindow(0, 600, 600));
-    TEST_ASSERT_FALSE(isInDailyWindow(600, 600, 600));
+void test_schedule_last_interval_goes_over_midnight() {
+    const int starts[] = { 6 * 60 + 30, 21 * 60 + 15 };
+    Schedule s = scheduleOf(2, starts);
+    TEST_ASSERT_EQUAL_INT(1, scheduleAt(s, 0));
+    TEST_ASSERT_EQUAL_INT(1, scheduleAt(s, 6 * 60 + 29));
+    TEST_ASSERT_EQUAL_INT(0, scheduleAt(s, 6 * 60 + 30));
+    TEST_ASSERT_EQUAL_INT(0, scheduleAt(s, 21 * 60 + 14));
+    TEST_ASSERT_EQUAL_INT(1, scheduleAt(s, 21 * 60 + 15));
+    TEST_ASSERT_EQUAL_INT(1, scheduleAt(s, 23 * 60 + 59));
+    TEST_ASSERT_EQUAL_INT(6 * 60 + 30, scheduleEnd(s, 1));
+    TEST_ASSERT_EQUAL_INT(9 * 60 + 15, scheduleLength(s, 1));
+    TEST_ASSERT_EQUAL_INT(14 * 60 + 45, scheduleLength(s, 0));
+}
+
+void test_schedule_border_at_midnight() {
+    const int starts[] = { 0, 12 * 60 };
+    Schedule s = scheduleOf(2, starts);
+    TEST_ASSERT_EQUAL_INT(0, scheduleAt(s, 0));
+    TEST_ASSERT_EQUAL_INT(1, scheduleAt(s, 23 * 60 + 59));
+    TEST_ASSERT_EQUAL_INT(12 * 60, scheduleLength(s, 1));
+}
+
+void test_schedule_five_borders_make_five_intervals() {
+    const int starts[] = { 390, 540, 1020, 1260, 1410 };
+    Schedule s = scheduleOf(5, starts);
+    int minutes[5] = {0}, sum = 0;
+    for (int m = 0; m < 24 * 60; m++) minutes[scheduleAt(s, m)]++;
+    for (int i = 0; i < 5; i++) {
+        TEST_ASSERT_EQUAL_INT(scheduleLength(s, i), minutes[i]);
+        sum += minutes[i];
+    }
+    TEST_ASSERT_EQUAL_INT(24 * 60, sum);
+}
+
+void test_schedule_untimed_is_the_longest_interval_that_is_on() {
+    const int starts[] = { 390, 540, 1020, 1260, 1410 }; // 150, 480, 240, 150, 420 minutes
+    Schedule s = scheduleOf(5, starts);
+    TEST_ASSERT_EQUAL_INT(1, scheduleUntimed(s));
+    s.at[1].on = false;
+    TEST_ASSERT_EQUAL_INT(4, scheduleUntimed(s));
+    s.at[0].on = s.at[2].on = s.at[4].on = false;
+    TEST_ASSERT_EQUAL_INT(3, scheduleUntimed(s));
+    s.at[3].on = false;
+    TEST_ASSERT_EQUAL_INT(1, scheduleUntimed(s));
+}
+
+void test_schedule_max_brightness() {
+    const int starts[] = { 100, 200, 300 };
+    Schedule s = scheduleOf(3, starts);
+    TEST_ASSERT_EQUAL_INT(30, scheduleMaxBrightness(s));
+    s.at[2].on = false;
+    TEST_ASSERT_EQUAL_INT(20, scheduleMaxBrightness(s));
+    s.at[0].on = s.at[1].on = false;
+    TEST_ASSERT_EQUAL_INT(30, scheduleMaxBrightness(s));
+}
+
+void test_schedule_repair_leaves_a_right_one_alone() {
+    const int starts[] = { 0, 540, 1439 };
+    Schedule s = scheduleOf(3, starts);
+    s.at[1].disabledAnims = 0xFFDF; // the stars alone
+    s.at[1].disabledPals = 0x07FE;
+    s.at[2].on = false;
+    Schedule was = s;
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_EQUAL_INT(3, s.count);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL_INT(was.at[i].start, s.at[i].start);
+        TEST_ASSERT_EQUAL_INT(was.at[i].on, s.at[i].on);
+        TEST_ASSERT_EQUAL_INT(was.at[i].brightness, s.at[i].brightness);
+        TEST_ASSERT_EQUAL_HEX16(was.at[i].disabledAnims, s.at[i].disabledAnims);
+        TEST_ASSERT_EQUAL_HEX16(was.at[i].disabledPals, s.at[i].disabledPals);
+    }
+}
+
+void test_schedule_repair_orders_and_drops() {
+    const int starts[] = { 1260, -1, 360, 1260, 1440 };
+    Schedule s = scheduleOf(5, starts);
+    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_EQUAL_INT(2, s.count);
+    TEST_ASSERT_EQUAL_INT(360, s.at[0].start);
+    TEST_ASSERT_EQUAL_INT(30, s.at[0].brightness);
+    TEST_ASSERT_EQUAL_INT(1260, s.at[1].start);
+    TEST_ASSERT_EQUAL_INT(10, s.at[1].brightness); // the first of the two
+}
+
+void test_schedule_repair_leaves_one_interval_at_least() {
+    Schedule none = {};
+    TEST_ASSERT_FALSE(scheduleRepair(none, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_EQUAL_INT(1, none.count);
+    TEST_ASSERT_TRUE(none.at[0].on);
+    TEST_ASSERT_TRUE(none.at[0].brightness > 0);
+
+    const int starts[] = { -5, 2000 };
+    Schedule s = scheduleOf(2, starts);
+    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_EQUAL_INT(1, s.count);
+    TEST_ASSERT_EQUAL_INT(0, s.at[0].start);
+    TEST_ASSERT_EQUAL_INT(10, s.at[0].brightness);
+
+    // the start of the only interval means nothing
+    const int single[] = { 600 };
+    s = scheduleOf(1, single);
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_EQUAL_INT(0, s.at[0].start);
+}
+
+void test_schedule_repair_leaves_something_to_play() {
+    const int starts[] = { 100, 200, 300 };
+    Schedule s = scheduleOf(3, starts);
+    s.at[0].disabledAnims = 0xFFFF;
+    s.at[1].disabledAnims = 0x7BFE;  // the start animation and an effect there is none of are left
+    s.at[2].disabledPals = 0xFFFF;
+    s.at[2].brightness = 0;
+    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_EQUAL_HEX16(0, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX16(0, s.at[1].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX16(0, s.at[2].disabledPals);
+    TEST_ASSERT_EQUAL_INT(1, s.at[2].brightness);
+}
+
+void test_schedule_of_the_night_mode() {
+    ScheduleInterval day = {};
+    day.disabledAnims = 0x0024;
+    day.disabledPals = 0x0003;
+    Schedule s = scheduleOfNight(day, 120, true, 21 * 60, 6 * 60, 5, 50);
+    TEST_ASSERT_EQUAL_INT(2, s.count);
+    TEST_ASSERT_EQUAL_INT(6 * 60, s.at[0].start);
+    TEST_ASSERT_TRUE(s.at[0].on);
+    TEST_ASSERT_EQUAL_INT(120, s.at[0].brightness);
+    TEST_ASSERT_EQUAL_HEX16(0x0024, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_INT(21 * 60, s.at[1].start);
+    TEST_ASSERT_TRUE(s.at[1].on);
+    TEST_ASSERT_EQUAL_INT(50, s.at[1].brightness);
+    TEST_ASSERT_EQUAL_HEX16(0xFFDF, s.at[1].disabledAnims); // the stars, although excluded by day
+    TEST_ASSERT_EQUAL_HEX16(0x0003, s.at[1].disabledPals);
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+
+    // a night that does not go over midnight comes first
+    s = scheduleOfNight(day, 120, true, 60, 6 * 60, 5, 50);
+    TEST_ASSERT_EQUAL_INT(60, s.at[0].start);
+    TEST_ASSERT_EQUAL_INT(50, s.at[0].brightness);
+    TEST_ASSERT_EQUAL_INT(6 * 60, s.at[1].start);
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+}
+
+void test_schedule_of_no_night() {
+    ScheduleInterval day = {};
+    TEST_ASSERT_EQUAL_INT(1, scheduleOfNight(day, 120, false, 21 * 60, 6 * 60, 5, 50).count);
+    TEST_ASSERT_EQUAL_INT(1, scheduleOfNight(day, 120, true, 600, 600, 5, 50).count);
+}
+
+void test_schedule_of_a_dark_night_is_off() {
+    ScheduleInterval day = {};
+    Schedule s = scheduleOfNight(day, 0, true, 21 * 60, 6 * 60, 5, 0);
+    TEST_ASSERT_FALSE(s.at[0].on);
+    TEST_ASSERT_FALSE(s.at[1].on);
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS)); // the brightness for the hand is not 0
 }
 
 // ---------- mapping mode: base64 ----------
@@ -2638,9 +2796,19 @@ int main(int argc, char **argv) {
     RUN_TEST(test_parse_time_of_day_valid);
     RUN_TEST(test_parse_time_of_day_invalid);
     RUN_TEST(test_format_time_of_day);
-    RUN_TEST(test_daily_window_same_day);
-    RUN_TEST(test_daily_window_crosses_midnight);
-    RUN_TEST(test_daily_window_empty);
+    RUN_TEST(test_schedule_whole_day_is_one_interval);
+    RUN_TEST(test_schedule_last_interval_goes_over_midnight);
+    RUN_TEST(test_schedule_border_at_midnight);
+    RUN_TEST(test_schedule_five_borders_make_five_intervals);
+    RUN_TEST(test_schedule_untimed_is_the_longest_interval_that_is_on);
+    RUN_TEST(test_schedule_max_brightness);
+    RUN_TEST(test_schedule_repair_leaves_a_right_one_alone);
+    RUN_TEST(test_schedule_repair_orders_and_drops);
+    RUN_TEST(test_schedule_repair_leaves_one_interval_at_least);
+    RUN_TEST(test_schedule_repair_leaves_something_to_play);
+    RUN_TEST(test_schedule_of_the_night_mode);
+    RUN_TEST(test_schedule_of_no_night);
+    RUN_TEST(test_schedule_of_a_dark_night_is_off);
     RUN_TEST(test_b64_golden_ten_leds_all_lit);
     RUN_TEST(test_b64_known_texts);
     RUN_TEST(test_b64_round_trip_of_every_mask_size);

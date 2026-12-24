@@ -3,7 +3,7 @@
 
 // Compile-time configuration. Every value guarded by #ifndef can be overridden with a build flag,
 // e.g. build_flags = -DSUPPORT_BUTTON=1 -DBUTTON_ON_OFF_PIN=5 in platformio_local.ini.
-// Runtime settings (number of LEDs, brightness, cycling interval, MQTT, night mode) live in settings.h / config.json.
+// Runtime settings (number of LEDs, cycling interval, MQTT, daily schedule) live in settings.h / config.json.
 
 #define CONFIG_FILE_NAME "/config.json"
 #define CONFIG_TMP_FILE_NAME CONFIG_FILE_NAME ".tmp" // written first, then renamed over CONFIG_FILE_NAME
@@ -143,23 +143,23 @@
 #endif
 
 // --------------
-// Time and night mode config
+// Time and schedule config
 // --------------
 // POSIX timezone rule; applied without network access (this one is Europe/Warsaw)
 #ifndef TIMEZONE_POSIX
 #define TIMEZONE_POSIX "CET-1CEST,M3.5.0,M10.5.0/3"
 #endif
-// defaults for night mode; runtime values live in config.json
-// (nightEnabled, nightStart, nightEnd, nightAnim, nightBrightness)
+// The default schedule: a day with every effect and a night with one; the schedule of the unit lives in config.json.
+// With -DNIGHT_MODE_ENABLED=0 the default is one interval, the whole day.
 #ifndef NIGHT_MODE_ENABLED
 #define NIGHT_MODE_ENABLED 1
 #endif
+#define DAY_BRIGHTNESS 100
 #define NIGHT_START_MINUTE (21 * 60) // local time, minutes since midnight (21:00)
 #define NIGHT_END_MINUTE (6 * 60)    // 06:00
-// The default night effect, stars. It is also what the player falls back on when nothing else can play: at
-// night while the chosen night effect waits for the LED map, and in cycling when every effect the user has
-// left in it does (Player::nightAnim(), Player::cycleMask()). So it must be an effect of every build that
-// needs no LED map. data/setup.htm and the docs name it by its title, «Звёзды» ("Stars").
+// The default night effect, stars. It is also what the player falls back on when nothing else can play: when
+// every effect the user has left in an interval of the schedule waits for the LED map (Player::cycleMask()). So it
+// must be an effect of every build that needs no LED map. The docs name it by its title, «Звёзды» ("Stars").
 #define NIGHT_ANIMATION_INDEX 5
 #define NIGHT_BRIGHTNESS 50
 

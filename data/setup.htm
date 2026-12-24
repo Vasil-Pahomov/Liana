@@ -12,32 +12,6 @@ document.addEventListener("DOMContentLoaded", start);
 
 function start() {
 	document.getElementById('neofeature').value = '{{neofeature}}';
-	document.getElementById('nightEnabled').checked = '{{nightEnabled}}' === '1';
-	loadNightEffects();
-}
-
-// the night effect list comes from the firmware catalog; until it loads (or if it fails)
-// the select holds only the current effect number, so the form still submits it unchanged
-function loadNightEffects() {
-	fetch('/api/catalog?lang=' + LANG)
-		.then(function (r) { return r.json(); })
-		.then(function (cat) {
-			const sel = document.getElementById('nightAnim');
-			const current = sel.value;
-			sel.innerHTML = '';
-			for (const e of cat.effects) {
-				if (!e.cyclable) continue;
-				const opt = document.createElement('option');
-				opt.value = e.id;
-				opt.textContent = e.title + (e.needsMap ? tr(' (3D map)', ' (по карте)') : '');
-				if (e.needsMap) document.getElementById('nightMap').style.display = '';
-				sel.appendChild(opt);
-			}
-			sel.value = current;
-			// not in the catalog (it needs the map, and this unit has no room for one): kept as it is
-			if (sel.value !== current) sel.add(new Option(current, current, true, true));
-		})
-		.catch(function (err) { console.log('catalog: ' + err); });
 }
 	</script>
 </head>
@@ -45,10 +19,6 @@ function loadNightEffects() {
 <body>
 	<div style='text-align:left;display:inline-block;width:320px;padding:5px'>
 		<form method='post' action='/setup'>
-			<label data-ru="Яркость (1..255)">Brightness (1..255)
-				<input type='number' min='1' max='255' id='brigthness' name='brightness' placeholder='Brightness' data-ru-placeholder='Яркость' value='{{brightness}}'>
-			</label>
-			<br><hr>
 			<label data-ru="Смена эффекта или палитры, сек (5..3600)">Effect or palette change interval, sec (5..3600)
 				<input type='number' min='5' max='3600' name='cycleSeconds' value='{{cycleSeconds}}'>
 			</label>
@@ -67,28 +37,11 @@ function loadNightEffects() {
 					<option value="6">BGR</option>
 				</select>
 			</label>
-			<br><hr>
-			<label data-ru='Ночной режим'><input type='checkbox' id='nightEnabled' name='nightEnabled' value='1'>Night mode</label>
-			<label data-ru="Начало (ЧЧ:ММ)">Start (HH:MM)
-				<input type='time' name='nightStart' value='{{nightStart}}' required>
-			</label>
-			<label data-ru="Конец (ЧЧ:ММ)">End (HH:MM)
-				<input type='time' name='nightEnd' value='{{nightEnd}}' required>
-			</label>
-			<label data-ru="Эффект ночью">Effect at night
-				<select id='nightAnim' name='nightAnim'>
-					<option value='{{nightAnim}}'>{{nightAnim}}</option>
-				</select>
-			</label>
-			<div id='nightMap' style='display:none;font-size:.8em' data-ru='Эффект «по карте» играет, пока модуль использует 3D-карту гирлянды; без неё ночью — «Звёзды».'>An effect marked “3D map” plays while the unit uses the 3D map of the garland; without the map “Stars” play at night.</div>
-			<label data-ru="Яркость ночью (0..255)">Brightness at night (0..255)
-				<input type='number' min='0' max='255' name='nightBrightness' value='{{nightBrightness}}'>
-			</label>
 			<br><br>
 
 			<button type='submit' data-ru='Применить'>Apply</button>
 		</form>
-		<br>
+		<p><a href="schedule.htm" data-ru="Яркость, эффекты и часы работы — в расписании">The brightness, the effects and the hours are in the schedule</a></p>
 		<a href="javascript:history.back()" data-ru="Назад">Back</a> |
 		<a href="/" data-ru="Домой">Home</a>
 	</div>

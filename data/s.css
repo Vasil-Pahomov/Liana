@@ -202,3 +202,126 @@ label span {
 	outline:2px solid #fff;
 	outline-offset:2px;
 }
+
+/* the schedule page (schedule.htm); its controls are dark by themselves, without the inversion above */
+#sch {
+	max-width:460px;
+	margin:0 auto;
+	padding:0 6px;
+	text-align:left;
+	color-scheme:dark;
+	line-height:1.3;
+	font-size:15px;
+}
+#sch h1 { font-size:20px; margin:4px 0 8px; }
+#sch h2 { flex:1; margin:0; font-size:15px; text-align:center; }
+#sch h2 small, #now { color:#ffa733; font-weight:normal; }
+#sch h2 small { margin-left:10px; }
+#sch h2.wrong { color:#ff8a8a; }
+#sch p { margin:10px 0; color:#aaa; font-size:14px; }
+#sch input, #sch select, #sch button {
+	filter:none;
+	box-sizing:border-box;
+	width:auto;
+	min-width:0;
+	min-height:44px;
+	margin:0;
+	padding:0 10px;
+	border:2px solid #444;
+	border-radius:.3em;
+	background:#000;
+	color:#fff;
+	font:inherit;
+	line-height:normal;
+}
+#sch button { cursor:pointer; }
+#sch button:disabled { color:#777; border-color:#444; cursor:default; }
+#sch button:focus-visible, #sch input:focus-visible, #sch select:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+#sch .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; }
+#sch .sw { margin:0; }
+#sch .sw input { min-height:0; }
+#sch .nav { background:#1b1b1b; border-radius:.3em; }
+#sch .nav button, #sch .x, #sch .all { border:0; background:none; }
+#sch .nav button { width:52px; font-size:18px; }
+#sch #add { border-color:#1fa3ec; }
+#sch #add:disabled { border-color:#444; }
+#sch #copy { flex:0 1 48%; font-size:14px; }
+#sch nav { text-align:center; padding:14px 0; }
+
+/* the day: a strip of 92px whose segments are filled as high as they are bright, the knobs of the borders below */
+#day { position:relative; user-select:none; -webkit-user-select:none; }
+#now { position:absolute; top:0; width:110px; text-align:center; font-size:13px; line-height:18px; white-space:nowrap; }
+#now.unknown { width:100%; text-align:left; font-size:11px; line-height:13px; white-space:normal; top:-6px; }
+#day .mark { position:absolute; top:20px; width:24px; margin-left:-12px; text-align:center; font-size:12px; line-height:15px; color:#999; }
+#day .mark:nth-last-child(5) { margin-left:0; text-align:left; }
+#day .mark:last-child { margin-left:-24px; text-align:right; }
+#nowLine { position:absolute; top:36px; width:2px; height:94px; background:#ffa733; pointer-events:none; }
+#sch .seg {
+	position:absolute;
+	top:38px;
+	height:92px;
+	padding:0;
+	overflow:hidden;
+	border:0;
+	border-radius:0;
+	box-shadow:inset 1px 0 #000, inset -1px 0 #000;
+	background:#1d1d1d;
+}
+#sch .seg.off { background:repeating-linear-gradient(135deg, #2b2b2b 0, #2b2b2b 3px, #000 3px, #000 9px); }
+#sch .seg i { position:absolute; left:1px; right:1px; bottom:0; background:#14587f; }
+#sch .seg.sel i { background:#1fa3ec; }
+#sch .seg.sel { box-shadow:inset 0 0 0 2px #fff; }
+#sch .seg span {
+	position:absolute;
+	top:8px;
+	left:50%;
+	transform:translateX(-50%);
+	padding:0 4px;
+	border-radius:3px;
+	background:rgba(0,0,0,.6);
+	font-size:13px;
+	line-height:18px;
+}
+#sch .seg span:empty { display:none; }
+#sch .knob {
+	position:absolute;
+	top:146px;
+	width:48px;
+	margin-left:-24px;
+	padding:0;
+	border-color:#666;
+	background:#111;
+	font-size:13px;
+	cursor:ew-resize;
+	touch-action:none;
+}
+#sch .knob.sel { border-color:#fff; background:#14587f; }
+#sch .knob i { position:absolute; bottom:100%; left:21px; width:2px; background:#666; transform-origin:1px 100%; pointer-events:none; }
+#sch .knob.sel i { background:#fff; }
+
+#ends label { flex:1; min-width:0; display:flex; align-items:center; gap:6px; color:#bbb; }
+#ends span { flex:1; min-width:0; height:auto; position:relative; display:flex; }
+#sch #ends input { flex:1; padding:0 6px; background:#111; color:transparent; cursor:pointer; }
+#sch #ends input.wrong { border-color:#ff6b6b; }
+/* the time as the browser writes it is hidden, b has it in 24 hours; the button of the popup is as big as the field */
+#ends input::-webkit-datetime-edit, #ends input::-webkit-date-and-time-value { opacity:0; }
+#ends input::-webkit-calendar-picker-indicator { position:absolute; top:0; left:0; width:100%; height:100%; margin:0; padding:0; opacity:0; cursor:pointer; }
+#ends b { position:absolute; top:0; right:0; bottom:0; left:0; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:normal; pointer-events:none; }
+#sch .x { flex:none; width:36px; padding:0; margin-left:-6px; color:#bbb; }
+#sch #bri { flex:1; padding:0; accent-color:#1fa3ec; }
+#briVal { width:2em; text-align:right; }
+.two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.two > div { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.two b.need { color:#ffa733; font-weight:normal; font-size:13px; }
+#sch .all { padding:0 4px; color:#1fa3ec; font-size:14px; }
+#sch .all:disabled { color:#777; }
+#sch .two > div > button { position:relative; min-height:40px; overflow:hidden; text-align:left; font-size:14px; color:#8a8a8a; }
+#sch .two > div > button[aria-pressed=true] { border-color:#1fa3ec; background:#0d3a55; color:#fff; }
+.two small { float:right; font-size:13px; }
+.two button i { position:absolute; top:3px; right:3px; bottom:3px; left:3px; filter:grayscale(.75) opacity(.35); }
+.two button[aria-pressed=true] i { filter:none; }
+.two button span { position:relative; margin-left:-5px; padding:2px 5px; border-radius:3px; background:rgba(0,0,0,.62); white-space:nowrap; }
+#bar { position:sticky; bottom:0; margin-top:10px; padding:6px 0; background:#000; }
+#sch #bar p { margin:0 0 6px; }
+#sch #bar p:empty { display:none; }
+#sch #apply { width:100%; border-color:#1fa3ec; background:#147bb5; font-size:17px; }
