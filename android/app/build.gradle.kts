@@ -6,6 +6,20 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The version of a published build comes from its tag: -PappVersion=1.2.3 (.github/workflows/mapper-release.yml).
+// Android takes an APK for an update by versionCode alone, so it is made of the same three numbers.
+val appVersion: String? = providers.gradleProperty("appVersion").orNull
+val appVersionCode: Int? = appVersion?.let { version ->
+    val parts = Regex("""(\d{1,4})\.(\d{1,2})\.(\d{1,2})""").matchEntire(version)
+        ?: throw GradleException("appVersion is '$version': it must be MAJOR.MINOR.PATCH with MINOR and PATCH below 100")
+    val (major, minor, patch) = parts.destructured
+    major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+}
+
+// The key of the published builds is not in the repository. Its file and password come from the environment;
+// without them the release build stays unsigned, as it is on a developer's computer.
+val releaseKeystore: String? = providers.environmentVariable("LIANA_MAPPER_KEYSTORE").orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "io.github.vasilpahomov.lianamapper.app"
 
@@ -17,8 +31,22 @@ android {
         applicationId = "io.github.vasilpahomov.lianamapper"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode ?: 1
+        versionName = appVersion ?: "0.1.0"
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                val password = providers.environmentVariable("LIANA_MAPPER_KEYSTORE_PASSWORD").orNull
+                    ?: throw GradleException("LIANA_MAPPER_KEYSTORE is set, LIANA_MAPPER_KEYSTORE_PASSWORD is not")
+                storeFile = file(releaseKeystore)
+                storePassword = password
+                keyAlias = providers.environmentVariable("LIANA_MAPPER_KEY_ALIAS").orNull ?: "lianamapper"
+                // a PKCS12 keystore, which keytool makes by default, has one password for the file and the key
+                keyPassword = providers.environmentVariable("LIANA_MAPPER_KEY_PASSWORD").orNull ?: password
+            }
+        }
     }
 
     androidResources {
@@ -31,6 +59,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
