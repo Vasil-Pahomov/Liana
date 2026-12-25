@@ -135,10 +135,13 @@ struct EffectInfo {
     // cannot play (random cycling, see Player::available()). The web page shows an effect
     // excluded from cycling and one without a map alike, and tells below the list which ones wait for the map.
     bool needsMap;
+    // true, with needsMap: the effect is for a garland that goes round a tree, and can be selected only while
+    // the stored LED map is of such a one (Anim::tree()). The web page tells so below the list.
+    bool needsTree;
 };
 
 // The registry. Regular effects have ids 0..ANIM_COUNT-1, special ones use ANIMATION_*_INDEX. An id may have
-// no effect: 10 is not used any more, and those that draw by the LED map are left out with SUPPORT_MAP_EFFECTS=0.
+// no effect: those that draw by the LED map are left out with SUPPORT_MAP_EFFECTS=0.
 // NIGHT_ANIMATION_INDEX is always there and needs no map: the player falls back on it.
 extern const EffectInfo EFFECTS[];
 extern const int EFFECT_COUNT;
@@ -151,7 +154,7 @@ const EffectInfo* findEffect(int id);
 // is valid here; whether it can play now is told by Player::available(), and Player::select() checks that.
 bool isValidAnimIndex(int animIndex);
 
-// factories, one per effect source file (anim_sweep.cpp has three)
+// factories, one per effect source file (anim_sweep.cpp has three, anim_rain.cpp two)
 Effect* createEffectStart();
 Effect* createEffectRun();
 Effect* createEffectPixieDust();
@@ -166,6 +169,9 @@ Effect* createEffectWave();
 Effect* createEffectSpin();
 Effect* createEffectRise();
 Effect* createEffectFire();
+Effect* createEffectCircles();
+Effect* createEffectDrops();
+Effect* createEffectSearchlight();
 Effect* createEffectMagic();
 Effect* createEffectSolid();
 Effect* createEffectOTA();

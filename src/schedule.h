@@ -18,8 +18,10 @@ struct ScheduleInterval {
     bool on;                // whether the garland is on
     uint8_t brightness;     // 1..255
     // bit masks of the effects/palettes left out of random cycling (enable_mask.h); kept while `on` is false:
-    // they count when the garland is switched on by hand
-    uint16_t disabledAnims;
+    // they count when the garland is switched on by hand. A mask of the effects is 31 bits, what a number of
+    // the config file and of the API holds as an int; the bits of the effects there are not yet are as
+    // scheduleSeal() has them.
+    uint32_t disabledAnims;
     uint16_t disabledPals;
 };
 
@@ -67,10 +69,23 @@ inline int scheduleMaxBrightness(const Schedule& s) {
     return on > 0 ? on : any;
 }
 
+#define SCHEDULE_ANIMS_ALL 0x7FFFFFFFu // every bit a mask of the effects has
+
+// The bits of the mask of an interval that are for the effects a later firmware brings, `count` and above. An
+// interval that plays one effect alone of 1..count-1, a night with a quiet one, has them set: it goes on playing
+// that one alone. Any other interval has them clear: a new effect joins the ones it plays.
+inline uint32_t scheduleSeal(uint32_t disabledAnims, int count) {
+    const uint32_t known = count >= 31 ? SCHEDULE_ANIMS_ALL : ((uint32_t)1 << count) - 1;
+    int played = 0;
+    for (int i = 1; i < count && i < 31; i++) played += ((disabledAnims >> i) & 1) == 0;
+    return played == 1 ? ((disabledAnims | ~known) & SCHEDULE_ANIMS_ALL) : (disabledAnims & known);
+}
+
 // Puts right what cannot be: orders the intervals, drops those with a wrong start or the start of another one,
-// and lets everything play where the masks leave nothing. A set bit of `anims`/`pals` is an effect/palette there is.
+// and lets everything play where the masks leave nothing. A set bit of `anims`/`pals` is an effect/palette there
+// is, of the effects 0..animCount-1; the bits of the effects above them are made what scheduleSeal() says.
 // Returns whether everything was right already.
-inline bool scheduleRepair(Schedule& s, uint16_t anims, uint16_t pals) {
+inline bool scheduleRepair(Schedule& s, uint32_t anims, uint16_t pals, int animCount) {
     bool right = s.count >= 1 && s.count <= SCHEDULE_MAX;
     int given = s.count <= SCHEDULE_MAX ? s.count : SCHEDULE_MAX;
     ScheduleInterval whole = { 0, true, 100, 0, 0 };
@@ -93,6 +108,7 @@ inline bool scheduleRepair(Schedule& s, uint16_t anims, uint16_t pals) {
         ScheduleInterval& row = s.at[i];
         if (row.brightness < 1) { row.brightness = 1; right = false; }
         if ((anims & ~row.disabledAnims) == 0) { row.disabledAnims = 0; right = false; }
+        row.disabledAnims = scheduleSeal(row.disabledAnims, animCount);
         if ((pals & ~row.disabledPals) == 0) { row.disabledPals = 0; right = false; }
     }
     return right;
@@ -114,7 +130,7 @@ inline Schedule scheduleOfNight(ScheduleInterval day, int dayBrightness, bool ni
     ScheduleInterval dark = day;
     dark.on = nightBrightness > 0;
     if (nightBrightness > 0) dark.brightness = (uint8_t)nightBrightness;
-    dark.disabledAnims = (uint16_t)~(1u << nightAnim); // nor any effect a later firmware brings
+    dark.disabledAnims = SCHEDULE_ANIMS_ALL & ~((uint32_t)1 << nightAnim); // nor any effect a later firmware brings
     dark.start = (int16_t)nightStart;
     day.start = (int16_t)nightEnd;
     s.count = 2;

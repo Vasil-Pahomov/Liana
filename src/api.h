@@ -12,12 +12,13 @@
 // ledsOk (false: not enough memory for the strip, nothing plays), restarting (a restart that applies
 // the settings is scheduled; the strip is stopped on purpose until then), mapping (the LED mapping mode
 // is on; anim is ANIMATION_MAP_INDEX then), mapUsable (the effects have the positions of the LEDs from the
-// stored LED map), solid: {color, flicker, sparks} (the input of the "solid color" effect)
+// stored LED map), mapTree (...and by them the garland goes round a tree), solid: {color, flicker, sparks} (the
+// input of the "solid color" effect)
 void stateToJson(JsonObject obj);
 
 // Effects and palettes with ids, names, UI titles and palette colors; of an effect also kind, cyclable and
 // needsMap (it can be selected only while mapUsable of the state is true, and a cyclable one takes part in
-// cycling only then). A unit that has no LED map and no room for one leaves the effects with needsMap out,
+// cycling only then) and, where it is true, needsTree (the same with mapTree). A unit that has no LED map and no room for one leaves the effects with needsMap out,
 // and a build with SUPPORT_MAP_EFFECTS=0 has none. The titles are in one language, Russian or English.
 void catalogToJson(JsonObject obj, bool english);
 

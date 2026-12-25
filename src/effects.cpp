@@ -10,7 +10,8 @@ void Effect::attach(const EffectContext& ctx) {
 }
 
 // Single source of truth for effect ids, names and UI labels (in Russian, in English). The UI builds its lists
-// from /api/catalog, in the order of the rows. The last column is needsMap.
+// from /api/catalog, in the order of the rows. The last columns are needsMap and needsTree; the latter is false
+// where a row leaves it out.
 const EffectInfo EFFECTS[] = {
     { ANIMATION_START_INDEX,   "start",     "Начальная",      "Start",       createEffectStart,     false },
     { 1,                       "run",       "Бег",            "Chase",       createEffectRun,       false },
@@ -23,12 +24,15 @@ const EffectInfo EFFECTS[] = {
     { 8,                       "pulse",     "Пульс",          "Pulse",       createEffectPulse,     false },
     { 9,                       "static",    "Статика",        "Static",      createEffectStatic,    false },
 #if SUPPORT_MAP_EFFECTS
-    // 10 was "rings", which "run" has become on a mapped garland. The id stays free: the ids are in the saved
-    // settings and in the MQTT commands of the users.
     { 11,                      "wave",      "Волна",          "Wave",        createEffectWave,      true },
     { 12,                      "spin",      "Вращение",       "Spin",        createEffectSpin,      true },
     { 13,                      "rise",      "Подъём",         "Rise",        createEffectRise,      true },
     { 14,                      "fire",      "Огонь",          "Fire",        createEffectFire,      true },
+    // 10 was "rings" for three days of December 2026, which "run" does now: where the settings of those days
+    // excluded "rings" from cycling, the schedule made of them excludes "circles"
+    { 10,                      "circles",   "Круги",          "Circles",     createEffectCircles,   true },
+    { 15,                      "drops",     "Капли",          "Drops",       createEffectDrops,     true },
+    { 16,                      "searchlight", "Прожектор",    "Searchlight", createEffectSearchlight, true, true },
 #endif
     { ANIMATION_MAGIC_INDEX,   "magic",     "Магия",          "Magic",       createEffectMagic,     false },
     { ANIMATION_SOLID_INDEX,   "solid",     "Сплошной цвет",  "Solid color", createEffectSolid,     false },

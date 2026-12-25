@@ -140,9 +140,10 @@ LianaWsServer webSocket(WS_PORT);
 
 /* Messages are JSON objects.
  * Server -> client:  {"type":"state", "anim":N, "pal":N, "on":bool, "disabledAnims":mask, "disabledPals":mask, "brightness":N, "interval":N, "from":minute, "to":minute, "ledsOk":bool, "restarting":bool,
- *                     "mapping":bool, "mapUsable":bool, "solid":{"color":"#RRGGBB", "flicker":bool, "sparks":bool}}
+ *                     "mapping":bool, "mapUsable":bool, "mapTree":bool, "solid":{"color":"#RRGGBB", "flicker":bool, "sparks":bool}}
  *                    "mapUsable": the effects have the positions of the LEDs from the stored LED map; an effect with
- *                    "needsMap" of /api/catalog can be selected only then, otherwise "set" with it changes nothing
+ *                    "needsMap" of /api/catalog can be selected only then, otherwise "set" with it changes nothing.
+ *                    "mapTree": by those positions the garland goes round a tree; the same for "needsTree"
  * Client -> server:  {"cmd":"info"}                                   - request the state; also postpones automatic cycling
  *                    {"cmd":"set", "anim":N, "pal":N}                  - select effect and palette (anim 255 = off)
  *                    {"cmd":"enable", "kind":"anim"|"pal", "index":N, "enabled":bool}

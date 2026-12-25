@@ -39,7 +39,7 @@ void Player::begin()
 bool Player::available(int animId) const
 {
     const EffectInfo* info = findEffect(animId);
-    return info != nullptr && (!info->needsMap || anim.mapped());
+    return info != nullptr && (!info->needsMap || anim.mapped()) && (!info->needsTree || anim.tree());
 }
 
 // ---- What the player picks by itself: random cycling, what replaces an effect that cannot play.
@@ -47,8 +47,8 @@ bool Player::available(int animId) const
 // (SUPPORT_MAP_EFFECTS), so none of them is taken unchecked. NIGHT_ANIMATION_INDEX is the one that can always
 // play: it stands in when nothing else is left. ----
 
-// ScheduleInterval::disabledAnims and the masks of cycling.h hold 16 effects
-static_assert(ANIM_COUNT <= 16, "the masks of the effects are 16 bits wide");
+// ScheduleInterval::disabledAnims holds 31 effects (SCHEDULE_ANIMS_ALL)
+static_assert(ANIM_COUNT <= 31, "the masks of the effects hold 31 of them");
 
 const ScheduleInterval& Player::current() const
 {
@@ -56,16 +56,16 @@ const ScheduleInterval& Player::current() const
     return settings.schedule.at[interval < settings.schedule.count ? interval : 0];
 }
 
-uint16_t Player::unavailableMask() const
+uint32_t Player::unavailableMask() const
 {
-    uint16_t mask = 0;
+    uint32_t mask = 0;
     for (int id = 1; id < ANIM_COUNT; id++) {
-        if (!available(id)) mask |= (uint16_t)(1u << id);
+        if (!available(id)) mask |= (uint32_t)1 << id;
     }
     return mask;
 }
 
-uint16_t Player::cycleMask() const
+uint32_t Player::cycleMask() const
 {
     return cyclingMask(current().disabledAnims, unavailableMask(), ANIM_COUNT, 1, ANIM_COUNT, NIGHT_ANIMATION_INDEX);
 }
@@ -94,7 +94,7 @@ void Player::syncGeometry()
     if (info != nullptr && info->needsMap) {
         // The positions have changed under the running effect, which draws by them: it starts over on the new map,
         // or another one takes its place when there is none
-        if (!anim.mapped()) {
+        if (!available(animInd)) {
             animInd = fallbackAnim();
             holdFor(settings.cycleMs());
         }
@@ -131,13 +131,14 @@ PlayerState Player::state() const
     s.palette = paletteInd;
     s.on = isOn();
     s.interval = interval;
-    s.disabledAnims = current().disabledAnims;
+    s.disabledAnims = current().disabledAnims & (((uint32_t)1 << ANIM_COUNT) - 1);
     s.disabledPals = current().disabledPals;
     s.brightness = wantedBrightness;
     s.ledsOk = anim.ready();
     s.solid = anim.solidParams();
     s.mapping = mapping();
     s.mapUsable = anim.mapped();
+    s.mapTree = anim.tree();
     return s;
 }
 
@@ -357,11 +358,11 @@ void Player::setAnimEnabled(int id, bool enabled)
     // nothing to change, nothing to write to the flash
     ScheduleInterval& row = settings.schedule.at[interval];
     if (isEnabled(row.disabledAnims, id, ANIM_COUNT) == enabled) return;
-    uint16_t after = withEnabled(row.disabledAnims, id, ANIM_COUNT, enabled);
+    uint32_t after = scheduleSeal(withEnabled(row.disabledAnims, id, ANIM_COUNT, enabled), ANIM_COUNT);
     if (!enabled) {
         // Refused when cycling would be left without an effect that is enabled and can play now. The start
         // animation is not cycled and does not count, nor does an effect that waits for the LED map.
-        if (!hasEnabledOther((uint16_t)(after | unavailableMask()), ANIM_COUNT, 1, ANIM_COUNT, -1)) return;
+        if (!hasEnabledOther(after | unavailableMask(), ANIM_COUNT, 1, ANIM_COUNT, -1)) return;
     }
     row.disabledAnims = after;
     settings.save();
@@ -508,7 +509,7 @@ void Player::tick()
 // itself, and NIGHT_ANIMATION_INDEX comes up although it is excluded only when nothing else can play.
 bool Player::pickNext()
 {
-    const uint16_t anims = cycleMask(), pals = current().disabledPals;
+    const uint32_t anims = cycleMask(), pals = current().disabledPals;
     bool changeAnim = animInd == ANIMATION_START_INDEX || !isEnabled(anims, animInd, ANIM_COUNT);
     bool changePal = !isEnabled(pals, paletteInd, PALETTE_COUNT);
     if (!changeAnim && !changePal) {

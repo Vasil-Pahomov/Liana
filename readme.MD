@@ -69,11 +69,14 @@ Web-интерфейс и приложение Liana Mapper говорят по-
 1. Обнаружение: модуль объявляет mDNS-службу `_liana._tcp` (порт 80, TXT-записи `ws=81` и `api=1`), по ней приложение находит модули в сети. В режиме точки доступа адрес модуля - `192.168.4.1`.
 1. Положения светодиодов для эффектов: прошивка читает карту (если она того же числа светодиодов, что и лента) и отдаёт эффектам по 4 байта на светодиод - `x`, `y`, `z` и азимут вокруг оси. Используется ли карта, сообщают `mapUsable` в состоянии и `map.usable` в `GET /api/info`. Подробности - в разделе 9 `docs/mapping.md`.
 
-Четырём эффектам карта необходима (номера 11-14):
+Семи эффектам карта необходима (номера 10-16):
+1. "Круги" - на тёмной гирлянде в случайных местах, около пяти раз в секунду, появляются цветные пятна, расходятся и гаснут; чем выше пятно, тем оно меньше. Цвета - из выбранной палитры; там, где пятна перекрываются, их цвета складываются.
 1. "Волна" - палитра вертикальными полосами, полосы идут вправо или влево.
 1. "Вращение" - палитра вращается вокруг гирлянды, прямыми полосами или спиралью; на стене - в её плоскости, на линии идёт вдоль неё.
 1. "Подъём" - по тёмной гирлянде снизу вверх пробегают кольца цветов палитры.
 1. "Огонь" - языки пламени поднимаются от подножия к вершине и по пути гаснут; цвета берутся из выбранной палитры, цвета настоящего огня даёт палитра "Огонь".
+1. "Капли" - от вершины к подножию, разгоняясь, сбегают капли цветов палитры, около трёх в секунду; там, где капли перекрываются, их цвета складываются.
+1. "Прожектор" - два или три пятна света (сколько - решается случайно при запуске) бродят по поверхности ёлки, как пятна прожекторов по стене: каждое гонится за своей целью, которая идёт вокруг ствола и вверх-вниз. Цвет пятна - случайная точка градиента палитры, за 10 секунд он плавно переходит в следующую; там, где пятна перекрываются, их цвета складываются. Эффект играет только на гирлянде, намотанной на ёлку (по карте она обходит ось и имеет высоту): на стене, сети или линии его кнопка серая.
 
 Эти эффекты доступны, только пока модуль использует карту: без неё их кнопки на странице серые, случайный перебор их пропускает, а команда выбора ничего не меняет. С картой они участвуют в переборе наравне с остальными (после обновления прошивки - сразу; исключить эффект можно долгим нажатием). Если в переборе оставлены только эффекты по карте, а карта не используется, играют "Звёзды". Ещё карту используют "Бег" (с картой палитра идёт горизонтальными полосами вверх или вниз по высоте гирлянды, без карты - вдоль провода), "Статика" (берёт из неё высоту светодиодов) и "Проверка карты", которая показывает карту на самой гирлянде - красная полоса идёт слева направо, зелёная от зрителя вглубь, синяя снизу вверх, затем белый луч обходит гирлянду; по ней сразу видно неточную, зеркальную или повёрнутую карту. Подробности - в разделах 9.2-9.4 `docs/mapping.md`.
 
@@ -84,7 +87,7 @@ Web-интерфейс и приложение Liana Mapper говорят по-
 1. **on** - включить
 1. **off** - выключить
 1. **palette={номер палитры}** - выбрать палитру, номера начинаются с 0
-1. **animation={номер эффекта}** - выбрать анимацию, номера начинаются с 0. Эффекты 11-14 рисуют по 3D-карте гирлянды: пока модуль карту не использует, команда с таким номером ничего не меняет
+1. **animation={номер эффекта}** - выбрать анимацию, номера начинаются с 0. Эффекты 10-16 рисуют по 3D-карте гирлянды: пока модуль карту не использует, команда с таким номером ничего не меняет
 1. **duration={секунды}** - устанавливает длительность текущего эффекта; после истечения времени возобновляется случайный перебор
 1. **brightness={яркость}** - устанавливается яркость (0..255); как и остальные команды, действует до следующей границы расписания
 1. **brightness up** - увеличивает яркость 
@@ -160,11 +163,14 @@ What the firmware does for it:
 1. Discovery: the unit announces the mDNS service `_liana._tcp` (port 80, TXT records `ws=81` and `api=1`), which is how the app finds units on the network. In access point mode the unit is at `192.168.4.1`.
 1. LED positions for the animations: the firmware reads the map (if it is of as many LEDs as the strip) and gives the animations 4 bytes per LED - `x`, `y`, `z` and the azimuth about the axis. Whether the map is in use is told by `mapUsable` of the state and `map.usable` of `GET /api/info`. See section 9 of `docs/mapping.md` for details.
 
-Four animations need the map (indices 11-14):
+Seven animations need the map (indices 10-16):
+1. "Circles" - spots of color appear at random places of a dark garland, about five a second, spread and fade; the higher a spot, the smaller it is. The colors are those of the selected palette; where spots overlap, their colors add up.
 1. "Wave" - the palette in upright bands that go to the right or to the left.
 1. "Spin" - the palette turns round the garland, in straight bands or as a helix; on a wall it turns in the wall's plane, on a line it goes along it.
 1. "Rise" - rings of the palette colors run up a dark garland.
 1. "Fire" - tongues of flame climb from the foot to the top and die out on the way, in the colors of the selected palette; the palette "Fire" gives those of a real fire.
+1. "Drops" - drops of the palette colors run from the top to the foot, faster and faster, about three a second; where drops overlap, their colors add up.
+1. "Searchlight" - two or three spots of light (how many is decided by chance at the start) wander over the side of the tree, as the spots of searchlights do over a wall: each runs after an aim of its own, which goes round the trunk and up and down. The color of a spot is a random place of the palette gradient and goes smoothly to the next one in 10 seconds; where spots overlap, their colors add up. The animation plays only on a garland wound round a tree (by the map it goes round the axis and has a height): on a wall, a net or a line its button is grey.
 
 These animations are available only while the unit uses the map: without it their buttons on the page are grey, random cycling skips them and a command that selects one changes nothing. With the map they take part in cycling like the others (right after a firmware update, too; a long press excludes an animation). If only map animations are left in cycling and the map is not in use, "Stars" play. The map is also used by "Chase" (with the map the palette goes up or down the height of the garland in horizontal bands, without it along the wire), by "Static" (it takes the height of the LEDs from it) and by "Map test", which shows the map on the garland itself - a red band goes from left to right, a green one from the viewer to the back, a blue one from the bottom to the top, then a white beam goes round the garland; an inaccurate, mirrored or turned map shows at once. See sections 9.2-9.4 of `docs/mapping.md` for details.
 
@@ -175,7 +181,7 @@ It's recommended to add a space or CR/LF chars to the end of parametrized comman
 1. **on** - turn on
 1. **off** - turn off
 1. **palette={palette index}** - set palette, index numbering starts from 0
-1. **animation={animation index}** - set animation, index numbering starts from 0. Animations 11-14 draw by the 3D map of the garland: while the unit does not use a map, a command with such an index changes nothing
+1. **animation={animation index}** - set animation, index numbering starts from 0. Animations 10-16 draw by the 3D map of the garland: while the unit does not use a map, a command with such an index changes nothing
 1. **duration={seconds}** - sets current effect (palette/animation) duration; random cycling starts after specified time elapses
 1. **brightness={brightness}** - sets brightness (0..255); like the other commands, it lasts until the next border of the schedule
 1. **brightness up** - increases brightness (exponential)

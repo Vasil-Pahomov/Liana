@@ -10,6 +10,9 @@
 #include "math.h"
 #include "hw_led.h"
 #include "timeutil.h"
+#if SUPPORT_MAP_EFFECTS
+#include "searchlight.h"
+#endif
 #include "map_codec.h"
 #include "ledmap.h"
 #include "paint.h"
@@ -135,6 +138,9 @@ void Anim::loadGeometry()
         Serial.printf(PSTR("LED map loaded: %d LEDs\n"), ledsNum);
     }
     geoFinish(geo, geoPos, ledsNum, error == nullptr, axisFitted);
+#if SUPPORT_MAP_EFFECTS
+    geoTree = searchlightFits(geo, ledsNum);
+#endif
 }
 
 void Anim::reloadGeometry()
@@ -172,6 +178,7 @@ void Anim::release()
     delete[] geoPos;
     geoPos = nullptr;
     geo = LedGeometry();
+    geoTree = false;
 
     // NeoPixelBus waits in its destructor until the last frame has been sent
     delete strip;

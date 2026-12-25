@@ -155,24 +155,35 @@ function applyState(s) {
 
 	// An effect that draws by the positions of the LEDs cannot be selected without the map of the mapper app.
 	// Its button is grey like that of an effect excluded from cycling, so the hint names it.
-	const noMapTitles = [];
+	// Some of them are for a garland that goes round a tree, and the map tells whether it does.
+	const noMapTitles = [], noTreeTitles = [];
 	for (const e of catalog.effects) {
 		const ctl = byId('a' + e.id);
 		if (!ctl) continue;
 		const noMap = e.needsMap === true && !s.mapUsable;
+		const noTree = !noMap && e.needsTree === true && !s.mapTree;
 		if (noMap) noMapTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
+		if (noTree) noTreeTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
 		if (e.cyclable || e.needsMap) {
-			ctl.disabled = noMap || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
+			ctl.disabled = noMap || noTree || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
 		}
 	}
 	const hint = byId('nomapmsg');
+	const hints = [];
 	const titles = noMapTitles.join(', ');
 	const one = noMapTitles.length === 1;
-	hint.textContent = titles === '' ? '' : tr(
+	if (titles !== '') hints.push(tr(
 		(one ? 'The effect ' + titles + ' needs' : 'The effects ' + titles + ' need') +
 		' the 3D map of the garland, which the Liana Mapper app makes.',
-		(one ? 'Эффекту ' : 'Эффектам ') + titles + ' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.');
-	hint.style.display = noMapTitles.length > 0 ? '' : 'none';
+		(one ? 'Эффекту ' : 'Эффектам ') + titles + ' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.'));
+	const trees = noTreeTitles.join(', ');
+	if (trees !== '') hints.push(tr(
+		(noTreeTitles.length === 1 ? 'The effect ' + trees + ' plays' : 'The effects ' + trees + ' play') +
+		' only on a garland wound round a tree, and by its 3D map this one is not.',
+		(noTreeTitles.length === 1 ? 'Эффект ' + trees + ' играет' : 'Эффекты ' + trees + ' играют') +
+		' только на гирлянде, намотанной на ёлку, а по 3D-карте эта гирлянда не такая.'));
+	hint.textContent = hints.join(' ');
+	hint.style.display = hints.length > 0 ? '' : 'none';
 	for (const p of catalog.palettes) {
 		const ctl = byId('p' + p.id);
 		if (ctl) ctl.disabled = ((s.disabledPals >> p.id) & 1) === 1;

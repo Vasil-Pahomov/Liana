@@ -41,6 +41,7 @@ void stateToJson(JsonObject obj)
     obj["restarting"] = restartPending();
     obj["mapping"] = s.mapping;
     obj["mapUsable"] = s.mapUsable;
+    obj["mapTree"] = s.mapTree;
     JsonObject solid = obj["solid"].to<JsonObject>();
     solid["color"] = colorToHex(s.solid.color);
     solid["flicker"] = s.solid.flicker;
@@ -81,6 +82,8 @@ void catalogToJson(JsonObject obj, bool english)
         e["cyclable"] = (info.id > ANIMATION_START_INDEX && info.id < ANIM_COUNT);
         // can be selected only while "mapUsable" of the state is true
         e["needsMap"] = info.needsMap;
+        // ...and "mapTree" as well
+        if (info.needsTree) e["needsTree"] = true;
     }
 
     JsonArray palettes = obj["palettes"].to<JsonArray>();
@@ -109,7 +112,8 @@ void scheduleToJson(JsonObject obj)
         o["from"] = row.start;
         o["on"] = row.on;
         o["brightness"] = row.brightness;
-        o["disabledAnims"] = row.disabledAnims;
+        // without the bits of the effects there are not yet (scheduleSeal()): they are of no use to a page
+        o["disabledAnims"] = row.disabledAnims & (((uint32_t)1 << ANIM_COUNT) - 1);
         o["disabledPals"] = row.disabledPals;
     }
 }
@@ -131,13 +135,13 @@ bool scheduleFromJson(JsonVariantConst doc, Schedule& schedule)
         int from, brightness, anims, pals;
         if (!readInt(o["from"], 0, MINUTES_PER_DAY - 1, from) || !o["on"].is<bool>()
             || !readInt(o["brightness"], 1, 255, brightness)
-            || !readInt(o["disabledAnims"], 0, 0xFFFF, anims)
+            || !readInt(o["disabledAnims"], 0, (int)(((uint32_t)1 << ANIM_COUNT) - 1), anims)
             || !readInt(o["disabledPals"], 0, 0xFFFF, pals)) return false;
         ScheduleInterval& row = schedule.at[schedule.count++];
         row.start = (int16_t)from;
         row.on = o["on"].as<bool>();
         row.brightness = (uint8_t)brightness;
-        row.disabledAnims = (uint16_t)anims;
+        row.disabledAnims = (uint32_t)anims;
         row.disabledPals = (uint16_t)pals;
     }
     return true;

@@ -47,6 +47,9 @@ public:
     // map, leaves the guess of a conic tree.
     // true while the positions are those of the stored map
     bool mapped() const { return geo.mapped; }
+    // true while those positions are of a garland that goes round a tree (searchlightFits()): the effects with
+    // EffectInfo::needsTree play only then
+    bool tree() const { return geoTree; }
     // Reads the stored map anew, after it has been replaced or removed. The positions change in place, under
     // the running effects. An effect that needs the map (EffectInfo::needsMap) must not run on positions other
     // than those it was set up with: one that is fading out is dropped here, and if the current one is such,
@@ -94,6 +97,7 @@ private:
     bool initialized = false;     // buffers and the strip driver exist
     LedPos* geoPos = nullptr;     // position of every LED, what `geo` describes
     LedGeometry geo;              // the effects of both slots read it through EffectContext::geo
+    bool geoTree = false;         // see tree()
     int outBrightness = 255;
     SolidParams solid;            // input of the "solid color" effect, see setSolidParams()
     Color* picture = nullptr;     // colors of the "paint" effect, see paint()

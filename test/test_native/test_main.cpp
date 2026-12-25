@@ -2,7 +2,7 @@
 // color math, palette interpolation, enable masks, the random cycling choice, time-of-day helpers, the daily schedule
 // and the formats of the LED mapping mode (base64 frame mask, map file header, room for the map),
 // what the effects get of the LED map (positions of the LEDs, led_geometry.h),
-// the math of the effects that draw by those positions (sweep.h, fire.h),
+// the math of the effects that draw by those positions (sweep.h, fire.h, rain.h, searchlight.h),
 // the message with the colors painted on the web page (paint.h),
 // and the copy of the settings and the map outside the file system (backup_codec.h).
 #include <unity.h>
@@ -18,6 +18,8 @@
 #include "led_geometry.h"
 #include "sweep.h"
 #include "fire.h"
+#include "rain.h"
+#include "searchlight.h"
 #include "paint.h"
 #include "backup_codec.h"
 
@@ -226,7 +228,7 @@ void test_is_enabled_range() {
 }
 
 void test_with_enabled_sets_and_clears() {
-    uint16_t m = withEnabled(0, 3, 10, false);
+    uint32_t m = withEnabled(0, 3, 10, false);
     TEST_ASSERT_EQUAL_UINT16(0x0008, m);
     m = withEnabled(m, 3, 10, true);
     TEST_ASSERT_EQUAL_UINT16(0, m);
@@ -244,7 +246,7 @@ static int fakeRandom(int from, int to) {
 
 void test_pick_skips_disabled_and_current() {
     // 10 effects, 1..9 cycle, 2 and 3 disabled, current is 1 -> candidates 4..9
-    uint16_t mask = withEnabled(withEnabled(0, 2, 10, false), 3, 10, false);
+    uint32_t mask = withEnabled(withEnabled(0, 2, 10, false), 3, 10, false);
     nextRandom = 0;
     TEST_ASSERT_EQUAL_INT(4, pickRandomEnabled(mask, 10, 1, 10, 1, fakeRandom));
     nextRandom = 5;
@@ -253,7 +255,7 @@ void test_pick_skips_disabled_and_current() {
 
 void test_pick_returns_minus_one_without_candidates() {
     // everything but effect 5 disabled and 5 is the current one
-    uint16_t mask = 0x03FF & ~(1u << 5);
+    uint32_t mask = 0x03FF & ~(1u << 5);
     TEST_ASSERT_EQUAL_INT(-1, pickRandomEnabled(mask, 10, 1, 10, 5, fakeRandom));
     // with nothing excluded the only enabled one is chosen
     TEST_ASSERT_EQUAL_INT(5, pickRandomEnabled(mask, 10, 1, 10, -1, fakeRandom));
@@ -267,8 +269,8 @@ void test_pick_never_returns_start_animation() {
 }
 
 void test_has_enabled_other_is_whether_pick_finds_one() {
-    const uint16_t masks[] = { 0x0000, 0x03FE, 0x03DE, 0x3FFE, 0x3C00, 0x3FDE, 0xFFFF, 0x0020 };
-    for (uint16_t mask : masks) {
+    const uint32_t masks[] = { 0x0000, 0x03FE, 0x03DE, 0x3FFE, 0x3C00, 0x3FDE, 0xFFFF, 0x0020, 0xFFFFFFFFu };
+    for (uint32_t mask : masks) {
         for (int exclude = -1; exclude < 14; exclude++) {
             nextRandom = 0;
             bool found = pickRandomEnabled(mask, 14, 1, 14, exclude, fakeRandom) >= 0;
@@ -283,7 +285,7 @@ void test_has_enabled_other_is_whether_pick_finds_one() {
 }
 
 void test_cycling_mask_skips_what_cannot_play() {
-    const uint16_t noMap = 0x3C00; // the effects 10..13 wait for the LED map
+    const uint32_t noMap = 0x3C00; // the effects 10..13 wait for the LED map
     // the user has excluded 2 and 3: they stay out, and so do the four that cannot play
     TEST_ASSERT_EQUAL_HEX16(0x3C0C, cyclingMask(0x000C, noMap, 14, 1, 14, 5));
     // nothing cannot play: the mask of the user as it is
@@ -298,10 +300,10 @@ void test_cycling_mask_skips_what_cannot_play() {
 }
 
 void test_cycling_mask_leaves_the_stand_in_when_nothing_can_play() {
-    const uint16_t noMap = 0x3C00;
+    const uint32_t noMap = 0x3C00;
     // only the effects by the map are left in cycling and the map is gone: the stand-in alone, though the
     // user has excluded it as well; nothing else of what the user has excluded comes back
-    uint16_t mask = cyclingMask(0x03FE, noMap, 14, 1, 14, 5);
+    uint32_t mask = cyclingMask(0x03FE, noMap, 14, 1, 14, 5);
     for (int n = 0; n < 13; n++) {
         nextRandom = n;
         TEST_ASSERT_EQUAL_INT(5, pickRandomEnabled(mask, 14, 1, 14, -1, fakeRandom));
@@ -311,6 +313,63 @@ void test_cycling_mask_leaves_the_stand_in_when_nothing_can_play() {
     TEST_ASSERT_TRUE(hasEnabledOther(mask, 14, 1, 14, 0));
     // one effect that can play is enough for the stand-in not to be needed
     TEST_ASSERT_EQUAL_HEX16(0x3FFA, cyclingMask(0x03FA, noMap, 14, 1, 14, 5));
+}
+
+// 16 effects were all a mask had room for until the 17th came
+void test_masks_hold_sixteen_effects() {
+    TEST_ASSERT_EQUAL_INT(16, enabledCount(0, 16));
+    TEST_ASSERT_EQUAL_INT(0, enabledCount(0xFFFF, 16));
+    TEST_ASSERT_FALSE(isEnabled(0x8000, 15, 16));
+    TEST_ASSERT_TRUE(isEnabled(0x7FFF, 15, 16));
+    TEST_ASSERT_FALSE(isEnabled(0, 16, 16));
+    TEST_ASSERT_EQUAL_HEX16(0x8000, withEnabled(0, 15, 16, false));
+    TEST_ASSERT_EQUAL_HEX16(0x7FFF, withEnabled(0xFFFF, 15, 16, true));
+    // the last effect is the only one left in cycling
+    nextRandom = 0;
+    TEST_ASSERT_EQUAL_INT(15, pickRandomEnabled(0x7FFE, 16, 1, 16, -1, fakeRandom));
+    TEST_ASSERT_FALSE(hasEnabledOther(0x7FFE, 16, 1, 16, 15));
+    // the effects 10..15 wait for the LED map
+    const uint32_t noMap = 0xFC00;
+    TEST_ASSERT_EQUAL_HEX16(0xFC0C, cyclingMask(0x000C, noMap, 16, 1, 16, 5));
+    TEST_ASSERT_EQUAL_HEX16(0xFFDF, cyclingMask(0x03FE, noMap, 16, 1, 16, 5)); // the stand-in alone
+    for (int n = 0; n < 6; n++) {
+        nextRandom = n;
+        int r = pickRandomEnabled(cyclingMask(0x03FE, 0, 16, 1, 16, 5), 16, 1, 16, -1, fakeRandom);
+        TEST_ASSERT_EQUAL_INT(10 + n, r);
+    }
+}
+
+// ANIM_COUNT of config.h is 17, and the masks have room for more
+void test_masks_hold_more_than_sixteen_effects() {
+    TEST_ASSERT_EQUAL_INT(17, enabledCount(0, 17));
+    TEST_ASSERT_EQUAL_INT(0, enabledCount(0x1FFFF, 17));
+    TEST_ASSERT_EQUAL_INT(1, enabledCount(0xFFFF, 17));
+    TEST_ASSERT_FALSE(isEnabled(0x10000, 16, 17));
+    TEST_ASSERT_TRUE(isEnabled(0xFFFF, 16, 17));
+    TEST_ASSERT_FALSE(isEnabled(0, 17, 17));
+    TEST_ASSERT_EQUAL_HEX32(0x10000, withEnabled(0, 16, 17, false));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFF, withEnabled(0x1FFFF, 16, 17, true));
+    TEST_ASSERT_EQUAL_HEX32(0x1FFFF, withEnabled(0x1FFFF, 17, 17, true));
+    // the 17th effect is the only one left in cycling
+    nextRandom = 0;
+    TEST_ASSERT_EQUAL_INT(16, pickRandomEnabled(0xFFFE, 17, 1, 17, -1, fakeRandom));
+    TEST_ASSERT_FALSE(hasEnabledOther(0xFFFE, 17, 1, 17, 16));
+    TEST_ASSERT_TRUE(hasEnabledOther(0xFFFE, 17, 1, 17, 5));
+    // the effects 10..16 wait for the LED map
+    const uint32_t noMap = 0x1FC00;
+    TEST_ASSERT_EQUAL_HEX32(0x1FC0C, cyclingMask(0x000C, noMap, 17, 1, 17, 5));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFDFu, cyclingMask(0x03FE, noMap, 17, 1, 17, 5)); // the stand-in alone
+    for (int n = 0; n < 7; n++) {
+        nextRandom = n;
+        int r = pickRandomEnabled(cyclingMask(0x03FE, 0, 17, 1, 17, 5), 17, 1, 17, -1, fakeRandom);
+        TEST_ASSERT_EQUAL_INT(10 + n, r);
+    }
+    // every bit of the 32
+    TEST_ASSERT_EQUAL_INT(0, enabledCount(0xFFFFFFFFu, 32));
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, withEnabled(0, 31, 32, false));
+    TEST_ASSERT_FALSE(isEnabled(0x80000000u, 31, 32));
+    nextRandom = 0;
+    TEST_ASSERT_EQUAL_INT(31, pickRandomEnabled(0x7FFFFFFEu, 32, 1, 32, -1, fakeRandom));
 }
 
 // ---------- Time of day ----------
@@ -348,7 +407,10 @@ void test_format_time_of_day() {
 
 // ---------- Schedule ----------
 
-static const uint16_t ALL_ANIMS = 0x7BFE, ALL_PALS = 0x07FF; // what there is: effects 1-9 and 11-14, palettes 0-10
+// what there is: effects 1-16, palettes 0-10
+static const uint32_t ALL_ANIMS = 0x1FFFE;
+static const uint16_t ALL_PALS = 0x07FF;
+static const int ANIMS = 17; // ANIM_COUNT
 
 static Schedule scheduleOf(int count, const int* starts) {
     Schedule s = {};
@@ -432,7 +494,7 @@ void test_schedule_repair_leaves_a_right_one_alone() {
     s.at[1].disabledPals = 0x07FE;
     s.at[2].on = false;
     Schedule was = s;
-    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
     TEST_ASSERT_EQUAL_INT(3, s.count);
     for (int i = 0; i < 3; i++) {
         TEST_ASSERT_EQUAL_INT(was.at[i].start, s.at[i].start);
@@ -446,7 +508,7 @@ void test_schedule_repair_leaves_a_right_one_alone() {
 void test_schedule_repair_orders_and_drops() {
     const int starts[] = { 1260, -1, 360, 1260, 1440 };
     Schedule s = scheduleOf(5, starts);
-    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
     TEST_ASSERT_EQUAL_INT(2, s.count);
     TEST_ASSERT_EQUAL_INT(360, s.at[0].start);
     TEST_ASSERT_EQUAL_INT(30, s.at[0].brightness);
@@ -456,14 +518,14 @@ void test_schedule_repair_orders_and_drops() {
 
 void test_schedule_repair_leaves_one_interval_at_least() {
     Schedule none = {};
-    TEST_ASSERT_FALSE(scheduleRepair(none, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_FALSE(scheduleRepair(none, ALL_ANIMS, ALL_PALS, ANIMS));
     TEST_ASSERT_EQUAL_INT(1, none.count);
     TEST_ASSERT_TRUE(none.at[0].on);
     TEST_ASSERT_TRUE(none.at[0].brightness > 0);
 
     const int starts[] = { -5, 2000 };
     Schedule s = scheduleOf(2, starts);
-    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
     TEST_ASSERT_EQUAL_INT(1, s.count);
     TEST_ASSERT_EQUAL_INT(0, s.at[0].start);
     TEST_ASSERT_EQUAL_INT(10, s.at[0].brightness);
@@ -471,22 +533,70 @@ void test_schedule_repair_leaves_one_interval_at_least() {
     // the start of the only interval means nothing
     const int single[] = { 600 };
     s = scheduleOf(1, single);
-    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
     TEST_ASSERT_EQUAL_INT(0, s.at[0].start);
 }
 
 void test_schedule_repair_leaves_something_to_play() {
     const int starts[] = { 100, 200, 300 };
     Schedule s = scheduleOf(3, starts);
-    s.at[0].disabledAnims = 0xFFFF;
-    s.at[1].disabledAnims = 0x7BFE;  // the start animation and an effect there is none of are left
+    s.at[0].disabledAnims = 0x1FFFF;
+    s.at[1].disabledAnims = 0x1FFFE;  // the start animation alone is left
     s.at[2].disabledPals = 0xFFFF;
     s.at[2].brightness = 0;
-    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
-    TEST_ASSERT_EQUAL_HEX16(0, s.at[0].disabledAnims);
-    TEST_ASSERT_EQUAL_HEX16(0, s.at[1].disabledAnims);
+    TEST_ASSERT_FALSE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
+    TEST_ASSERT_EQUAL_HEX32(0, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX32(0, s.at[1].disabledAnims);
     TEST_ASSERT_EQUAL_HEX16(0, s.at[2].disabledPals);
     TEST_ASSERT_EQUAL_INT(1, s.at[2].brightness);
+
+    // a build without the effects that draw by the LED map has the effects 1-9: what is left of the others
+    // there is nothing to play
+    s.at[0].disabledAnims = 0x03FE;
+    s.at[1].disabledAnims = 0x03DE; // the stars are left
+    TEST_ASSERT_FALSE(scheduleRepair(s, 0x03FE, ALL_PALS, ANIMS));
+    TEST_ASSERT_EQUAL_HEX32(0, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX32(0x03DE, s.at[1].disabledAnims);
+}
+
+void test_schedule_seal_keeps_an_effect_that_plays_alone_alone() {
+    // a night of the stars alone, of the firmware that had 16 effects: no effect that comes later joins it
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, scheduleSeal(0xFFDF, 16));
+    TEST_ASSERT_FALSE(isEnabled(scheduleSeal(0xFFDF, 16), 16, 17));
+    // ...and it stays so with every firmware after that
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, scheduleSeal(0x7FFFFFDFu, 17));
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, scheduleSeal(0x7FFFFFDFu, 25));
+    // the start animation is not cycled: its bit tells nothing
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDEu, scheduleSeal(0xFFDE, 16));
+    // two effects or more, or all of them: one that comes later plays with them
+    TEST_ASSERT_EQUAL_HEX32(0xFF9F, scheduleSeal(0xFF9F, 16));
+    TEST_ASSERT_TRUE(isEnabled(scheduleSeal(0xFF9F, 16), 16, 17));
+    TEST_ASSERT_EQUAL_HEX32(0x0024, scheduleSeal(0x0024, 16));
+    TEST_ASSERT_EQUAL_HEX32(0, scheduleSeal(0, 17));
+    // a second effect is chosen where one played alone: the bits above are free again
+    TEST_ASSERT_EQUAL_HEX32(0xFF9F, scheduleSeal(0x7FFFFF9Fu, 16));
+    TEST_ASSERT_EQUAL_HEX32(0x1FF9F, scheduleSeal(0x7FFFFF9Fu, 17));
+    // the 17th effect alone
+    TEST_ASSERT_EQUAL_HEX32(0x7FFEFFFFu, scheduleSeal(0xFFFF, 17));
+    // nothing plays, which scheduleRepair() puts right: nothing to keep alone
+    TEST_ASSERT_EQUAL_HEX32(0xFFFE, scheduleSeal(0xFFFE, 16));
+    // The last bit of the 32 is never set: a mask is a number an int holds. All 31 effects a mask has room for:
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, scheduleSeal(0xFFFFFFDFu, 17));
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFFDu, scheduleSeal(0xFFFFFFFDu, 31));
+    TEST_ASSERT_EQUAL_HEX32(0x12345678u, scheduleSeal(0x92345678u, 31));
+}
+
+void test_schedule_repair_seals_the_masks() {
+    const int starts[] = { 100, 200, 300 };
+    Schedule s = scheduleOf(3, starts);
+    s.at[0].disabledAnims = 0x1FFDF;       // the stars alone
+    s.at[1].disabledAnims = 0x7FFE0024u;   // bits of effects there are not, and more than one effect plays
+    s.at[2].disabledAnims = 0xFFDF;        // the stars and the 17th effect
+    // nothing was wrong: what the web page sends has no bits above the effects there are
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX32(0x00000024, s.at[1].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFDF, s.at[2].disabledAnims);
 }
 
 void test_schedule_of_the_night_mode() {
@@ -498,20 +608,29 @@ void test_schedule_of_the_night_mode() {
     TEST_ASSERT_EQUAL_INT(6 * 60, s.at[0].start);
     TEST_ASSERT_TRUE(s.at[0].on);
     TEST_ASSERT_EQUAL_INT(120, s.at[0].brightness);
-    TEST_ASSERT_EQUAL_HEX16(0x0024, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX32(0x0024, s.at[0].disabledAnims);
     TEST_ASSERT_EQUAL_INT(21 * 60, s.at[1].start);
     TEST_ASSERT_TRUE(s.at[1].on);
     TEST_ASSERT_EQUAL_INT(50, s.at[1].brightness);
-    TEST_ASSERT_EQUAL_HEX16(0xFFDF, s.at[1].disabledAnims); // the stars, although excluded by day
+    // the stars, although excluded by day, and no effect a later firmware brings
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, s.at[1].disabledAnims);
     TEST_ASSERT_EQUAL_HEX16(0x0003, s.at[1].disabledPals);
-    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
+    TEST_ASSERT_EQUAL_HEX32(0x0024, s.at[0].disabledAnims);
+    TEST_ASSERT_EQUAL_HEX32(0x7FFFFFDFu, s.at[1].disabledAnims);
 
     // a night that does not go over midnight comes first
     s = scheduleOfNight(day, 120, true, 60, 6 * 60, 5, 50);
     TEST_ASSERT_EQUAL_INT(60, s.at[0].start);
     TEST_ASSERT_EQUAL_INT(50, s.at[0].brightness);
     TEST_ASSERT_EQUAL_INT(6 * 60, s.at[1].start);
-    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS));
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
+
+    // the last effect there is
+    s = scheduleOfNight(day, 120, true, 21 * 60, 6 * 60, 16, 50);
+    TEST_ASSERT_EQUAL_HEX32(0x7FFEFFFFu, s.at[1].disabledAnims);
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS));
+    TEST_ASSERT_EQUAL_HEX32(0x7FFEFFFFu, s.at[1].disabledAnims);
 }
 
 void test_schedule_of_no_night() {
@@ -525,7 +644,7 @@ void test_schedule_of_a_dark_night_is_off() {
     Schedule s = scheduleOfNight(day, 0, true, 21 * 60, 6 * 60, 5, 0);
     TEST_ASSERT_FALSE(s.at[0].on);
     TEST_ASSERT_FALSE(s.at[1].on);
-    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS)); // the brightness for the hand is not 0
+    TEST_ASSERT_TRUE(scheduleRepair(s, ALL_ANIMS, ALL_PALS, ANIMS)); // the brightness for the hand is not 0
 }
 
 // ---------- mapping mode: base64 ----------
@@ -2648,6 +2767,1697 @@ void test_fire_draws_every_led_by_its_place() {
     TEST_ASSERT_TRUE(sameColor(Color(1, 2, 3), out[10]));
 }
 
+// ---------- circles and drops (rain.h) ----------
+
+// LEDs in a level row across the axis at the height `z`, `step` apart, the first one at x = 28
+static void makeRow(LedPos* pos, int n, int step, int z) {
+    for (int i = 0; i < n; i++) pos[i] = { (uint8_t)(28 + step * i), GEO_AXIS, (uint8_t)z, 0 };
+}
+
+// a ball with its centre at a place given in whole units
+static void ballAt(const LedPos* pos, int n, int x, int y, int z, int radius, int peak, bool solid,
+                   const Color& color, Color* out) {
+    rainBall(pos, n, x * RAIN_SUB, y * RAIN_SUB, z * RAIN_SUB, (uint32_t)(radius * RAIN_SUB), (uint32_t)peak,
+             solid, color, out);
+}
+
+void test_rain_ball_is_brightest_at_its_centre_and_dark_at_its_edge() {
+    LedPos pos[6];
+    makeRow(pos, 6, 10, 50);
+    Color out[6];
+    rainDark(out, 6);
+    // the centre at the first LED, the radius 40: the others are 1/4, 1/2, 3/4, 1 and 5/4 of it away
+    ballAt(pos, 6, 28, GEO_AXIS, 50, 40, 256, false, Color(200, 100, 40), out);
+    TEST_ASSERT_TRUE(sameColor(Color(200, 100, 40), out[0]));
+    const int parabola[] = { 256, 240, 192, 112, 0, 0 }; // 1 less the square of the distance, in 1/256
+    for (int i = 0; i < 6; i++) {
+        TEST_ASSERT_UINT8_WITHIN(1, 200 * parabola[i] / 256, out[i].r);
+        TEST_ASSERT_UINT8_WITHIN(1, 100 * parabola[i] / 256, out[i].g);
+        TEST_ASSERT_UINT8_WITHIN(1, 40 * parabola[i] / 256, out[i].b);
+    }
+    TEST_ASSERT_TRUE(sameColor(Color(), out[4])); // at the radius itself
+    TEST_ASSERT_TRUE(sameColor(Color(), out[5]));
+
+    // a solid ball: 1 less the fourth power of the distance
+    rainDark(out, 6);
+    ballAt(pos, 6, 28, GEO_AXIS, 50, 40, 256, true, Color(200, 100, 40), out);
+    const int solid[] = { 256, 255, 240, 175, 0, 0 };
+    for (int i = 0; i < 6; i++) TEST_ASSERT_UINT8_WITHIN(1, 200 * solid[i] / 256, out[i].r);
+    TEST_ASSERT_TRUE(sameColor(Color(200, 100, 40), out[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(), out[4]));
+}
+
+void test_rain_ball_goes_by_the_distance_in_space() {
+    // from (100, 100, 100): 30 along each axis, and 30 along the diagonal of each plane and of the cube
+    const LedPos pos[] = {
+        { 130, 100, 100, 0 }, { 100, 130, 100, 0 }, { 100, 100, 130, 0 }, { 70, 100, 100, 0 }, { 100, 100, 70, 0 },
+        { 121, 121, 100, 0 }, { 100, 121, 79, 0 }, { 117, 83, 117, 0 },
+    };
+    Color out[8];
+    rainDark(out, 8);
+    ballAt(pos, 8, 100, 100, 100, 60, 256, false, Color(240, 240, 240), out);
+    for (int i = 0; i < 8; i++) TEST_ASSERT_UINT8_WITHIN(3, 240 * 3 / 4, out[i].r); // half the radius away
+    // the centre between the LEDs, in 1/16 of a unit: half a unit nearer to one of two that are 20 apart
+    LedPos two[2];
+    makeRow(two, 2, 20, 0);
+    Color near[2];
+    rainDark(near, 2);
+    rainBall(two, 2, 38 * RAIN_SUB - 8, GEO_AXIS * RAIN_SUB, 0, 20 * RAIN_SUB, 256, false, Color(255, 255, 255), near);
+    TEST_ASSERT_TRUE(near[0].r > near[1].r);
+    TEST_ASSERT_UINT8_WITHIN(2, 255 * (400 - 9.5f * 9.5f) / 400, near[0].r);
+    TEST_ASSERT_UINT8_WITHIN(2, 255 * (400 - 10.5f * 10.5f) / 400, near[1].r);
+}
+
+void test_rain_ball_peak_is_its_brightness_at_the_centre() {
+    LedPos pos[1];
+    makeRow(pos, 1, 0, 50);
+    Color out[1];
+    rainDark(out, 1);
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 40, 128, false, Color(200, 100, 40), out);
+    TEST_ASSERT_TRUE(sameColor(Color(100, 50, 20), out[0]));
+    // nothing of a ball that is dark, or has no radius: a circle as it is born
+    out[0] = Color(7, 8, 9);
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 40, 0, false, Color(200, 100, 40), out);
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 0, 256, false, Color(200, 100, 40), out);
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 0, 256, true, Color(200, 100, 40), out);
+    TEST_ASSERT_TRUE(sameColor(Color(7, 8, 9), out[0]));
+    // the smallest there is, 1/16 of a unit: the LED at its centre alone
+    LedPos two[2];
+    makeRow(two, 2, 1, 50);
+    Color tiny[2];
+    rainDark(tiny, 2);
+    rainBall(two, 2, 28 * RAIN_SUB, GEO_AXIS * RAIN_SUB, 50 * RAIN_SUB, 1, 256, false, Color(200, 100, 40), tiny);
+    TEST_ASSERT_TRUE(sameColor(Color(200, 100, 40), tiny[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(), tiny[1]));
+}
+
+void test_rain_balls_add_up_until_a_channel_is_full() {
+    LedPos pos[1];
+    makeRow(pos, 1, 0, 50);
+    Color out[2];
+    rainDark(out, 1);
+    out[1] = Color(1, 2, 3);
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 40, 256, false, Color(200, 100, 0), out);
+    TEST_ASSERT_TRUE(sameColor(Color(200, 100, 0), out[0]));
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 40, 256, true, Color(100, 100, 100), out);
+    TEST_ASSERT_TRUE(sameColor(Color(255, 200, 100), out[0])); // each of the three by itself
+    ballAt(pos, 1, 28, GEO_AXIS, 50, 40, 256, false, Color(255, 255, 100), out);
+    TEST_ASSERT_TRUE(sameColor(Color(255, 255, 200), out[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(1, 2, 3), out[1])); // only the LEDs there are
+}
+
+void test_rain_ball_is_right_for_the_largest_and_the_farthest() {
+    // The largest circle there is, at the end of its life at the foot of a garland 255 tall, its edge 216 units
+    // from its centre, which is in a corner of the map: the LEDs along an edge and along the diagonal of the cube
+    LedPos pos[256];
+    Color out[256];
+    for (int far = 0; far < 2; far++) {
+        for (int i = 0; i < 256; i++) pos[i] = { (uint8_t)i, (uint8_t)(far ? i : 0), (uint8_t)(far ? i : 0), 0 };
+        rainDark(out, 256);
+        rainBall(pos, 256, 0, 0, 0, 3462, 256, false, Color(255, 255, 255), out);
+        for (int i = 0; i < 256; i++) {
+            const float q = (far ? 3.0f : 1.0f) * (16.0f * i) * (16.0f * i) / (3462.0f * 3462.0f);
+            if (q >= 1) TEST_ASSERT_EQUAL_UINT8(0, out[i].r);
+            else TEST_ASSERT_UINT8_WITHIN(1, 255 * (1 - q), out[i].r);
+        }
+    }
+    // a ball of any radius gets no brighter towards its edge, and has no light at it
+    makeRow(pos, 200, 1, 0);
+    const uint32_t radii[] = { 1, 2, 3, 15, 16, 17, 255, 256, 257, 408, 2448, 3462 };
+    for (uint32_t radius : radii) {
+        for (int solid = 0; solid < 2; solid++) {
+            rainDark(out, 200);
+            rainBall(pos, 200, 28 * RAIN_SUB, GEO_AXIS * RAIN_SUB, 0, radius, 256, solid != 0, Color(255, 255, 255), out);
+            TEST_ASSERT_EQUAL_UINT8(255, out[0].r);
+            for (int i = 1; i < 200; i++) {
+                TEST_ASSERT_TRUE(out[i].r <= out[i - 1].r);
+                if ((uint32_t)(i * RAIN_SUB) >= radius) TEST_ASSERT_EQUAL_UINT8(0, out[i].r);
+            }
+        }
+    }
+    // a ball far outside the garland lights nothing: the numbers hold for any centre there may be
+    const int32_t corners[] = { -32767, 32767 };
+    for (int32_t x : corners) for (int32_t y : corners) for (int32_t z : corners) {
+        for (int i = 0; i < 256; i++) pos[i] = { (uint8_t)i, (uint8_t)(255 - i), (uint8_t)i, 0 };
+        rainDark(out, 256);
+        rainBall(pos, 256, x, y, z, 408, 256, true, Color(255, 255, 255), out);
+        rainBall(pos, 256, x, y, 0, 3462, 256, false, Color(255, 255, 255), out);
+        for (int i = 0; i < 256; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+    }
+    // and the ball that reaches the height of a LED but not the LED lights nothing either
+    makeRow(pos, 6, 10, 50);
+    rainDark(out, 6);
+    ballAt(pos, 6, 28, GEO_AXIS + 30, 60, 30, 256, false, Color(255, 255, 255), out);
+    for (int i = 0; i < 6; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+}
+
+void test_rain_circle_reach_goes_by_its_height() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    // 255 tall. Half the brightness at 30 % of that at the foot and at 10 % at the top; twice as far at the end
+    TEST_ASSERT_EQUAL_UINT32(2 * 30 * 255 * RAIN_SUB / 100, rainCircleReach(g, 0));
+    TEST_ASSERT_EQUAL_UINT32(2 * 10 * 255 * RAIN_SUB / 100, rainCircleReach(g, TREE_LEDS - 1));
+    TEST_ASSERT_UINT32_WITHIN(16, 2 * 20 * 255 * RAIN_SUB / 100, rainCircleReach(g, TREE_LEDS / 2));
+    for (int i = 1; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(rainCircleReach(g, i) < rainCircleReach(g, i - 1));
+
+    TEST_ASSERT_EQUAL_INT32(255, rainSize(g));
+
+    // a garland 100 tall and 200 wide: shares of half its width, which is more than its height
+    makeWall(pos, 0);
+    geoFinish(g, pos, 80, true, false);
+    TEST_ASSERT_EQUAL_INT32(GEO_UNITS / 2, rainSize(g));
+    TEST_ASSERT_EQUAL_UINT32(2 * 30 * 127 * RAIN_SUB / 100, rainCircleReach(g, 0));
+    TEST_ASSERT_EQUAL_UINT32(2 * 10 * 127 * RAIN_SUB / 100, rainCircleReach(g, 79));
+    // one 150 tall and 200 wide: shares of its height
+    for (int i = 0; i < 80; i++) pos[i].z = (uint8_t)(pos[i].z * 3 / 2);
+    geoFinish(g, pos, 80, true, false);
+    TEST_ASSERT_EQUAL_INT32(150, rainSize(g));
+    TEST_ASSERT_EQUAL_UINT32(2 * 30 * 150 * RAIN_SUB / 100, rainCircleReach(g, 0));
+
+    // no height: the same shares of half its largest extent, and every circle as one half way up
+    for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(28 + 20 * i), 128, (uint8_t)(i & 3), 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_INT32(GEO_UNITS / 2, rainSize(g));
+    for (int i = 0; i < 10; i++) TEST_ASSERT_UINT32_WITHIN(8, 2 * 20 * 127 * RAIN_SUB / 100, rainCircleReach(g, i));
+    TEST_ASSERT_EQUAL_UINT32(rainCircleReach(g, 0), rainCircleReach(g, 3));
+}
+
+void test_rain_circle_spreads_and_goes_dim() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    RainCircle circles[RAIN_CIRCLES];
+    rainCirclesBegin(circles);
+    Color out[TREE_LEDS];
+    for (int i = 0; i < TREE_LEDS; i++) out[i] = Color(9, 9, 9);
+    rainCirclesDraw(circles, pos, TREE_LEDS, out);
+    for (int i = 0; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i])); // dark without circles
+
+    // at the foot, where LED 0 is: it is born with no radius, so there is nothing of it yet
+    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 0, Color(255, 255, 255)));
+    RainCircle& c = circles[0];
+    TEST_ASSERT_EQUAL_UINT32(0, rainCircleRadius(c));
+    TEST_ASSERT_EQUAL_UINT32(0, rainCircleEdge(c));
+    TEST_ASSERT_EQUAL_UINT32(256, rainCirclePeak(c));
+    rainCirclesDraw(circles, pos, TREE_LEDS, out);
+    for (int i = 0; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+
+    // every frame it is wider and dimmer, by the same step
+    for (int age = 1; age < RAIN_CIRCLE_LIFE; age++) {
+        const uint32_t radius = rainCircleRadius(c), peak = rainCirclePeak(c);
+        c.age = (uint8_t)age;
+        TEST_ASSERT_UINT32_WITHIN(1, 2448 / RAIN_CIRCLE_LIFE, rainCircleRadius(c) - radius);
+        TEST_ASSERT_UINT32_WITHIN(1, 256 / RAIN_CIRCLE_LIFE, peak - rainCirclePeak(c));
+        TEST_ASSERT_TRUE(rainCirclePeak(c) > 0);
+    }
+
+    // Half way through its life it has half its brightness, and its radius is 30 % of the height of the garland
+    c.age = RAIN_CIRCLE_LIFE / 2;
+    TEST_ASSERT_EQUAL_UINT32(30 * 255 * RAIN_SUB / 100, rainCircleRadius(c));
+    TEST_ASSERT_EQUAL_UINT32(128, rainCirclePeak(c));
+    rainCirclesDraw(circles, pos, TREE_LEDS, out);
+    TEST_ASSERT_TRUE(sameColor(Color(127, 127, 127), out[0])); // the LED at its centre
+    // The radius is where the light of the circle is half of that at its centre: 76.5 units here. Its edge,
+    // where the light ends, is the square root of two times as far
+    const float edge = rainCircleEdge(c) / (float)RAIN_SUB;
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 76.5f * 1.41421f, edge);
+    int lit = 0, half = 0;
+    for (int i = 0; i < TREE_LEDS; i++) {
+        const float dx = (float)pos[i].x - pos[0].x, dy = (float)pos[i].y - pos[0].y, dz = (float)pos[i].z - pos[0].z;
+        const float away = dx * dx + dy * dy + dz * dz, share = away / (edge * edge);
+        if (share >= 1) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+        else TEST_ASSERT_UINT8_WITHIN(1, 127.5f * (1 - share), out[i].r);
+        if (out[i].r > 0) lit++;
+        if (away <= 76.5f * 76.5f) {
+            TEST_ASSERT_TRUE(out[i].r >= 63); // within the radius: half of the 127 at the centre and more
+            half++;
+        } else {
+            TEST_ASSERT_TRUE(out[i].r <= 64);
+        }
+    }
+    TEST_ASSERT_TRUE(half > 5 && lit > half);
+    TEST_ASSERT_TRUE(lit < TREE_LEDS / 2); // a spot at the foot of the tree, not the whole of it
+
+    // a circle at the top is a third as wide at the same age
+    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, TREE_LEDS - 1, Color(255, 255, 255)));
+    circles[1].age = RAIN_CIRCLE_LIFE / 2;
+    TEST_ASSERT_EQUAL_UINT32(10 * 255 * RAIN_SUB / 100, rainCircleRadius(circles[1]));
+    TEST_ASSERT_EQUAL_UINT32(128, rainCirclePeak(circles[1]));
+
+    // at the end of its life it is gone, and its place is free
+    c.age = RAIN_CIRCLE_LIFE - 1;
+    circles[1].age = RAIN_CIRCLE_LIFE - 1;
+    static Color white[] = { 0xFFFFFF, 0xFFFFFF };
+    Palette palWhite = { 2, white };
+    rngState = 1;
+    rainCirclesStep(circles, g, 0, palWhite); // no LEDs: nothing is born
+    TEST_ASSERT_EQUAL_UINT8(RAIN_CIRCLE_LIFE, c.age);
+    for (int k = 0; k < 300; k++) rainCirclesStep(circles, g, 0, palWhite);
+    TEST_ASSERT_EQUAL_UINT8(RAIN_CIRCLE_LIFE, c.age); // and stays so
+    rainCirclesDraw(circles, pos, TREE_LEDS, out);
+    for (int i = 0; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+}
+
+void test_rain_circles_overlap_by_adding_their_colors() {
+    LedPos pos[3];
+    makeRow(pos, 3, 15, 0); // a garland 200 tall with two LEDs at its foot, 30 apart
+    for (int i = 0; i < 3; i++) pos[i].z = (uint8_t)(i == 1 ? 200 : 0);
+    LedGeometry g;
+    geoFinish(g, pos, 3, true, false);
+    RainCircle circles[RAIN_CIRCLES];
+    rainCirclesBegin(circles);
+    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 0, Color(255, 0, 0)));
+    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 2, Color(255, 255, 0)));
+    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 8; // a radius of 15 units, an edge at 21
+    Color out[3];
+    rainCirclesDraw(circles, pos, 3, out);
+    TEST_ASSERT_TRUE(sameColor(Color(223, 0, 0), out[0])); // neither reaches the LED of the other yet
+    TEST_ASSERT_TRUE(sameColor(Color(223, 223, 0), out[2]));
+    // A radius of 30 units, three quarters of the brightness. Each LED is at the radius of the other circle,
+    // and gets half of what that one has at its centre: 191 of its own and 95; red is full
+    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 4;
+    rainCirclesDraw(circles, pos, 3, out);
+    TEST_ASSERT_TRUE(sameColor(Color(255, 95, 0), out[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(255, 191, 0), out[2]));
+    // a radius of 60 units, half the brightness: the LED is half a radius from the other centre, which is
+    // seven eighths of that one's 127
+    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 2;
+    rainCirclesDraw(circles, pos, 3, out);
+    TEST_ASSERT_TRUE(sameColor(Color(127 + 111, 111, 0), out[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(127 + 111, 127, 0), out[2]));
+    TEST_ASSERT_TRUE(sameColor(Color(), out[1])); // far above both
+    circles[1].color = Color(255, 255, 255);
+    circles[0].color = Color(255, 255, 255);
+    circles[2] = circles[0];
+    rainCirclesDraw(circles, pos, 3, out);
+    TEST_ASSERT_TRUE(sameColor(Color(255, 255, 255), out[0])); // 127 + 127 + 111 is more than a LED has
+}
+
+void test_rain_circles_are_born_at_the_leds_five_times_a_second() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    RainCircle circles[RAIN_CIRCLES];
+    rainCirclesBegin(circles);
+    rngState = 7;
+    int born = 0, lower = 0, most = 0;
+    for (int frame = 0; frame < 1000 * RAIN_FRAMES_PER_SECOND; frame++) {
+        rainCirclesStep(circles, g, TREE_LEDS, pal);
+        int alive = 0;
+        for (int k = 0; k < RAIN_CIRCLES; k++) {
+            const RainCircle& c = circles[k];
+            if (c.age < RAIN_CIRCLE_LIFE) alive++;
+            if (c.age != 0) continue;
+            born++;
+            // where a LED is, as wide as a circle there is, in a colour of the palette
+            int led = -1;
+            for (int i = 0; i < TREE_LEDS && led < 0; i++) {
+                if (c.x == pos[i].x * RAIN_SUB && c.y == pos[i].y * RAIN_SUB && c.z == pos[i].z * RAIN_SUB) led = i;
+            }
+            TEST_ASSERT_TRUE(led >= 0);
+            TEST_ASSERT_EQUAL_UINT32(rainCircleReach(g, led), c.reach);
+            // red, green or blue, and no mixture of two of them
+            TEST_ASSERT_TRUE(sameColor(palColors[0], c.color) || sameColor(palColors[1], c.color)
+                             || sameColor(palColors[2], c.color));
+            if (led < TREE_LEDS / 2) lower++;
+        }
+        if (alive > most) most = alive;
+    }
+    TEST_ASSERT_INT_WITHIN(250, 5000, born);
+    TEST_ASSERT_INT_WITHIN(200, born / 2, lower); // any LED as likely as another
+    // 8 at a time on average: about twice that at the most, and room for all of them
+    TEST_ASSERT_TRUE(most >= 14 && most < RAIN_CIRCLES);
+}
+
+void test_rain_circle_without_room_is_not_born() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    RainCircle circles[RAIN_CIRCLES + 1];
+    rainCirclesBegin(circles);
+    circles[RAIN_CIRCLES].age = 33; // not one of them
+    for (int k = 0; k < RAIN_CIRCLES; k++) TEST_ASSERT_TRUE(rainCircleBorn(circles, g, k, Color(1, 2, 3)));
+    TEST_ASSERT_FALSE(rainCircleBorn(circles, g, 50, Color(4, 5, 6)));
+    for (int k = 0; k < RAIN_CIRCLES; k++) TEST_ASSERT_TRUE(sameColor(Color(1, 2, 3), circles[k].color));
+    TEST_ASSERT_EQUAL_UINT8(33, circles[RAIN_CIRCLES].age);
+    // the one that has lived its life makes room
+    circles[5].age = RAIN_CIRCLE_LIFE;
+    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 50, Color(4, 5, 6)));
+    TEST_ASSERT_TRUE(sameColor(Color(4, 5, 6), circles[5].color));
+    TEST_ASSERT_EQUAL_UINT8(0, circles[5].age);
+}
+
+void test_rain_colors_are_those_of_the_palette_that_are_seen() {
+    // the colours of the palette themselves, any of them as often as another, and no mixture of two
+    rngState = 3;
+    int of[3] = { 0, 0, 0 };
+    for (int n = 0; n < 3000; n++) {
+        const Color c = rainColor(pal);
+        int which = -1;
+        for (int k = 0; k < 3; k++) {
+            if (sameColor(palColors[k], c)) which = k;
+        }
+        TEST_ASSERT_TRUE(which >= 0);
+        of[which]++;
+    }
+    for (int n : of) TEST_ASSERT_INT_WITHIN(120, 1000, n);
+    // the ones next to dark are left out, and one that is there twice in a row counts once
+    static Color dusk[] = { 0x000000, 0x200000, 0xFFFFFF, 0xFFFFFF, 0x0000FF };
+    Palette palDusk = { 5, dusk };
+    int white = 0;
+    for (int n = 0; n < 2000; n++) {
+        const Color c = rainColor(palDusk);
+        TEST_ASSERT_TRUE(sameColor(Color(255, 255, 255), c) || sameColor(Color(0, 0, 255), c));
+        if (c.r != 0) white++;
+    }
+    TEST_ASSERT_INT_WITHIN(120, 1000, white);
+    // a palette with nothing to be seen: no colour, and the garland stays dark
+    static Color night[] = { 0x000000, 0x101010 };
+    Palette palNight = { 2, night };
+    for (int n = 0; n < 10; n++) TEST_ASSERT_TRUE(sameColor(Color(), rainColor(palNight)));
+}
+
+void test_rain_slope_is_how_the_garland_narrows() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    RainSlope s = rainSlope(g, TREE_LEDS);
+    TEST_ASSERT_TRUE(s.round);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 60.0f, s.at); // 60 from the axis at the foot, none at the top
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -60.0f / 255.0f, s.by);
+
+    makeWall(pos, 30);
+    geoFinish(g, pos, 80, true, false);
+    s = rainSlope(g, 80);
+    TEST_ASSERT_FALSE(s.round);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 55.6f, s.at); // its columns are 11 to 100 from the axis, at every height
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.by);
+
+    // The noise of a map is no slope. A wall a tenth narrower at its top than at its foot: the distances from
+    // the axis spread from 10 to 100 at any height, and the height tells next to nothing of them.
+    makeWall(pos, 0);
+    for (int i = 0; i < 80; i++) {
+        pos[i].x = (uint8_t)(GEO_AXIS + ((int)pos[i].x - GEO_AXIS) * (70 - i / 10) / 70);
+    }
+    geoFinish(g, pos, 80, true, false);
+    s = rainSlope(g, 80);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.by);
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 53.0f, s.at);
+
+    // The start of the wire lies on the floor, far from the tree: the line is the side of the tree all the same
+    static LedPos lead[TREE_LEDS + 12];
+    makeTree(lead + 12, TREE_LEDS, 8);
+    for (int i = 0; i < 12; i++) lead[i] = { (uint8_t)(GEO_AXIS + 70 + 4 * i), GEO_AXIS, (uint8_t)(i & 1), 0 };
+    geoFinish(g, lead, TREE_LEDS + 12, true, true);
+    s = rainSlope(g, TREE_LEDS + 12);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 60.0f, s.at);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -60.0f / 255.0f, s.by);
+
+    // without a height there is no slope, whatever the noise of the map
+    for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(28 + 20 * i), 128, (uint8_t)(i < 5 ? 3 : 0), 0 };
+    geoFinish(g, pos, 10, true, false);
+    s = rainSlope(g, 10);
+    TEST_ASSERT_FALSE(s.round);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.by);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 50.0f, s.at); // 100, 80, 60, 40, 20, 0, 20, 40, 60 and 80 from the axis
+    s = rainSlope(g, 0);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, s.at);
+    TEST_ASSERT_FALSE(s.line);
+}
+
+void test_rain_slope_of_leds_at_one_height_is_none() {
+    // A map with next to nothing found: one LED at the foot, the others in a ring at one height. No slope, so
+    // no side to run down, and the drops fall through their LEDs.
+    static LedPos pos[1500];
+    LedGeometry g;
+    RainDrop d;
+    const int counts[] = { 30, 260, 452, 1024, 1500 };
+    for (int n : counts) {
+        pos[0] = { GEO_AXIS, GEO_AXIS, 0, 0 };
+        for (int i = 1; i < n; i++) {
+            const float a = i * 2.0f * 3.14159265f / (n - 1);
+            pos[i] = { (uint8_t)(GEO_AXIS + (int)floorf(54.0f * cosf(a) + 0.5f)),
+                       (uint8_t)(GEO_AXIS + (int)floorf(54.0f * sinf(a) + 0.5f)), 255, 0 };
+        }
+        geoFinish(g, pos, n, true, false);
+        const RainSlope s = rainSlope(g, n);
+        TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_VOLUME, sweepShape(g, n).kind);
+        TEST_ASSERT_FALSE(s.round);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, s.by);
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, 54.0f, s.at);
+        for (int j = 1; j < n; j += 1 + n / 20) { // straight down through the LED
+            rainDropWay(d, g, s, j);
+            TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.ax);
+            TEST_ASSERT_EQUAL_INT(pos[j].y * RAIN_SUB, d.ay);
+            TEST_ASSERT_EQUAL_INT(d.ax, d.bx);
+            TEST_ASSERT_EQUAL_INT(d.ay, d.by);
+        }
+    }
+    // Two LEDs found, the others where the second one is. The heights that count are all one, and their spread
+    // is nothing: sums in floating point leave a spread of rounding there (of 259 LEDs at 255, of 451 at 193, of
+    // 1467 at 214), and with it a slope that is wild
+    const LedPos places[] = { { 182, 131, 255, 0 }, { 204, 200, 193, 0 }, { 204, 132, 214, 0 } };
+    const int manys[] = { 260, 452, 1468 };
+    for (int k = 0; k < 3; k++) {
+        pos[0] = { GEO_AXIS, GEO_AXIS, 0, 0 };
+        for (int i = 1; i < manys[k]; i++) pos[i] = places[k];
+        geoFinish(g, pos, manys[k], true, false);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, rainSlope(g, manys[k]).by);
+    }
+    // To the shape these are a line that slants, and the drops run from the one place to the other
+    for (int n : counts) {
+        pos[0] = { GEO_AXIS, GEO_AXIS, 0, 0 };
+        for (int i = 1; i < n; i++) pos[i] = { 182, 131, 255, 0 };
+        geoFinish(g, pos, n, true, false);
+        const RainSlope s = rainSlope(g, n);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, s.by);
+        TEST_ASSERT_FLOAT_WITHIN(0.1f, 54.08f, s.at); // 54 and 3 from the axis
+        TEST_ASSERT_TRUE(s.line);
+        rainDropWay(d, g, s, n - 1);
+        const float share = (float)(d.az - 255 * RAIN_SUB) / (float)(d.az - d.bz);
+        TEST_ASSERT_FLOAT_WITHIN(RAIN_SUB, 182 * RAIN_SUB, d.ax + (d.bx - d.ax) * share);
+        TEST_ASSERT_FLOAT_WITHIN(RAIN_SUB, 131 * RAIN_SUB, d.ay + (d.by - d.ay) * share);
+        const float foot = (float)d.az / (float)(d.az - d.bz); // where the way is at the height of the lower place
+        TEST_ASSERT_FLOAT_WITHIN(3 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.ax + (d.bx - d.ax) * foot);
+        TEST_ASSERT_FLOAT_WITHIN(3 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.ay + (d.by - d.ay) * foot);
+    }
+    // all of them at one distance from the axis, a cage: upright, and exactly so
+    for (int i = 0; i < 1500; i++) pos[i] = { (uint8_t)(GEO_AXIS + (i & 1 ? 90 : -90)), GEO_AXIS, (uint8_t)(i % 256), 0 };
+    geoFinish(g, pos, 1500, true, false);
+    const RainSlope cage = rainSlope(g, 1500);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, cage.by);
+    TEST_ASSERT_EQUAL_FLOAT(90.0f, cage.at);
+    // a tree of 1500 LEDs: the sums hold
+    makeTree(pos, 1500, 30);
+    geoFinish(g, pos, 1500, true, true);
+    const RainSlope tree = rainSlope(g, 1500);
+    TEST_ASSERT_TRUE(tree.round);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 60.0f, tree.at);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -60.0f / 255.0f, tree.by);
+}
+
+// where the line of a drop is at a height given in units, in 1/16 of a unit
+static float dropWayAt(int16_t a, int16_t b, const RainDrop& d, int z) {
+    return a + (float)(b - a) * (float)(d.az - z * RAIN_SUB) / (float)(d.az - d.bz);
+}
+
+void test_rain_drop_runs_down_the_side_of_a_tree() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    const RainSlope slope = rainSlope(g, TREE_LEDS);
+    TEST_ASSERT_EQUAL_UINT32(10 * 255 * RAIN_SUB / 100, rainDropRadius(g)); // a tenth of the height
+    RainDrop d;
+    const int leds[] = { 0, 10, 45, 80, 110 };
+    for (int j : leds) {
+        rainDropWay(d, g, slope, j);
+        // from a radius above the top to a radius below the foot
+        TEST_ASSERT_EQUAL_INT(255 * RAIN_SUB + 408, d.az);
+        TEST_ASSERT_EQUAL_INT(-408, d.bz);
+        // past the LED it is born for: the LEDs of this tree are all on its side
+        TEST_ASSERT_FLOAT_WITHIN(24.0f, pos[j].x * RAIN_SUB, dropWayAt(d.ax, d.bx, d, pos[j].z));
+        TEST_ASSERT_FLOAT_WITHIN(24.0f, pos[j].y * RAIN_SUB, dropWayAt(d.ay, d.by, d, pos[j].z));
+        // and through the top of the tree, which is on the axis
+        TEST_ASSERT_FLOAT_WITHIN(24.0f, GEO_AXIS * RAIN_SUB, dropWayAt(d.ax, d.bx, d, 255));
+        TEST_ASSERT_FLOAT_WITHIN(24.0f, GEO_AXIS * RAIN_SUB, dropWayAt(d.ay, d.by, d, 255));
+    }
+    // A LED in the branches, 10 units nearer to the axis than the side: its drop runs down the side all the
+    // same, where the LEDs are
+    const int deep = 45;
+    const LedPos was = pos[deep];
+    rainDropWay(d, g, slope, deep);
+    const RainDrop outer = d;
+    const float sx = (float)was.x - GEO_AXIS, sy = (float)was.y - GEO_AXIS, side = sqrtf(sx * sx + sy * sy);
+    pos[deep].x = (uint8_t)(GEO_AXIS + (int)floorf(sx * (side - 10) / side + 0.5f));
+    pos[deep].y = (uint8_t)(GEO_AXIS + (int)floorf(sy * (side - 10) / side + 0.5f));
+    rainDropWay(d, g, slope, deep);
+    TEST_ASSERT_INT_WITHIN(40, outer.bx, d.bx);
+    TEST_ASSERT_INT_WITHIN(40, outer.by, d.by);
+    // One deep in them, a third as far from the axis as the side, 25 units off it: the side is drawn in until
+    // the drop passes the LED at three quarters of its radius, 19 units, and no nearer
+    pos[deep].x = (uint8_t)(GEO_AXIS + (int)floorf(sx / 3 + 0.5f));
+    pos[deep].y = (uint8_t)(GEO_AXIS + (int)floorf(sy / 3 + 0.5f));
+    rainDropWay(d, g, slope, deep);
+    const float px = dropWayAt(d.ax, d.bx, d, pos[deep].z) / RAIN_SUB - pos[deep].x;
+    const float py = dropWayAt(d.ay, d.by, d, pos[deep].z) / RAIN_SUB - pos[deep].y;
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 25.5f * RAIN_DROP_NEAR / 4, sqrtf(px * px + py * py));
+    TEST_ASSERT_TRUE(abs(d.bx - GEO_AXIS * RAIN_SUB) < abs(outer.bx - GEO_AXIS * RAIN_SUB)); // within the tree
+    TEST_ASSERT_FLOAT_WITHIN(24.0f, GEO_AXIS * RAIN_SUB, dropWayAt(d.ax, d.bx, d, 255)); // still from its top
+    // a LED on the axis has no side: any, as near
+    pos[deep].x = pos[deep].y = GEO_AXIS;
+    rainDropWay(d, g, slope, deep);
+    const float ax = dropWayAt(d.ax, d.bx, d, pos[deep].z) / RAIN_SUB - GEO_AXIS;
+    const float ay = dropWayAt(d.ay, d.by, d, pos[deep].z) / RAIN_SUB - GEO_AXIS;
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 25.5f * RAIN_DROP_NEAR / 4, sqrtf(ax * ax + ay * ay));
+    // One that sticks out of the tree next to its top, 60 from the axis where the side is 7: straight down
+    // through it, and not along a side let out to it, which would be far outside the tree at the foot
+    pos[deep] = { (uint8_t)(GEO_AXIS + 60), GEO_AXIS, 225, 0 };
+    rainDropWay(d, g, slope, deep);
+    TEST_ASSERT_EQUAL_INT((GEO_AXIS + 60) * RAIN_SUB, d.ax);
+    TEST_ASSERT_EQUAL_INT((GEO_AXIS + 60) * RAIN_SUB, d.bx);
+    TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.ay);
+    TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.by);
+    pos[deep] = was;
+
+    // Whatever the LED, the drop born for it lights it: on the tree as it is, and with every third LED
+    // somewhere in the branches
+    RainDrop drops[RAIN_DROPS];
+    Color out[TREE_LEDS];
+    for (int inner = 0; inner < 2; inner++) {
+        if (inner) {
+            for (int i = 0; i < TREE_LEDS; i += 3) {
+                pos[i].x = (uint8_t)(GEO_AXIS + ((int)pos[i].x - GEO_AXIS) * (i % 5) / 5);
+                pos[i].y = (uint8_t)(GEO_AXIS + ((int)pos[i].y - GEO_AXIS) * (i % 5) / 5);
+            }
+        }
+        const RainSlope side2 = rainSlope(g, TREE_LEDS);
+        TEST_ASSERT_TRUE(side2.round);
+        for (int j = 0; j < TREE_LEDS; j++) {
+            rainDropsBegin(drops);
+            TEST_ASSERT_TRUE(rainDropBorn(drops, g, side2, g.count, j, Color(255, 255, 255)));
+            int best = 0;
+            for (int age = 0; age < RAIN_DROP_LIFE; age++) {
+                drops[0].age = (uint8_t)age;
+                rainDropsDraw(drops, g, TREE_LEDS, out);
+                if (out[j].r > best) best = out[j].r;
+            }
+            TEST_ASSERT_TRUE(best >= 150); // two thirds of 255, less what a frame's step leaves out
+        }
+    }
+}
+
+void test_rain_drop_falls_straight_down_a_wall() {
+    LedPos pos[90];
+    LedGeometry g;
+    makeWall(pos, 30);
+    geoFinish(g, pos, 80, true, false);
+    RainSlope slope = rainSlope(g, 80);
+    // 100 tall and 200 wide: a tenth of half its width, 12.7 units
+    TEST_ASSERT_EQUAL_UINT32(10 * 127 * RAIN_SUB / 100, rainDropRadius(g));
+    TEST_ASSERT_FALSE(slope.round);
+    RainDrop d;
+    for (int j = 0; j < 80; j += 7) {
+        rainDropWay(d, g, slope, j);
+        TEST_ASSERT_EQUAL_INT(100 * RAIN_SUB + 203, d.az);
+        TEST_ASSERT_EQUAL_INT(-203, d.bz);
+        // through the LED, and upright within a unit or two
+        TEST_ASSERT_FLOAT_WITHIN(8.0f, pos[j].x * RAIN_SUB, dropWayAt(d.ax, d.bx, d, pos[j].z));
+        TEST_ASSERT_FLOAT_WITHIN(8.0f, pos[j].y * RAIN_SUB, dropWayAt(d.ay, d.by, d, pos[j].z));
+        TEST_ASSERT_INT_WITHIN(32, d.ax, d.bx);
+        TEST_ASSERT_INT_WITHIN(32, d.ay, d.by);
+    }
+    // A wall that narrows upwards, a tree drawn on it: 100 either way at the foot, a point at the top. It does
+    // not go round its axis, and a drop falls straight down through its LED there too.
+    int n = 0;
+    for (int row = 0; row < 10; row++) {
+        for (int col = 0; col < 9; col++) {
+            const int half = 100 - 10 * row;
+            pos[n++] = { (uint8_t)(GEO_AXIS - half + col * half / 4), GEO_AXIS, (uint8_t)(20 * row), 0 };
+        }
+    }
+    geoFinish(g, pos, n, true, false);
+    slope = rainSlope(g, n);
+    TEST_ASSERT_FALSE(slope.round);
+    TEST_ASSERT_FALSE(slope.line);
+    TEST_ASSERT_TRUE(slope.by < -0.2f);
+    for (int j = 0; j < n; j += 5) {
+        rainDropWay(d, g, slope, j);
+        TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.ax);
+        TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.bx);
+        TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.ay);
+        TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.by);
+        TEST_ASSERT_EQUAL_INT(180 * RAIN_SUB + (int)rainDropRadius(g), d.az);
+        TEST_ASSERT_EQUAL_INT(-(int)rainDropRadius(g), d.bz);
+    }
+}
+
+void test_rain_drop_way_holds_for_any_garland() {
+    LedPos pos[40];
+    LedGeometry g;
+    RainDrop d;
+    // an upright pole: every LED next to the axis
+    for (int i = 0; i < 40; i++) pos[i] = { (uint8_t)(127 + i % 3), (uint8_t)(128 + (i & 1)), (uint8_t)(6 * i), 0 };
+    geoFinish(g, pos, 40, true, false);
+    RainSlope slope = rainSlope(g, 40);
+    for (int j = 0; j < 40; j++) {
+        rainDropWay(d, g, slope, j);
+        TEST_ASSERT_INT_WITHIN(3 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.ax);
+        TEST_ASSERT_INT_WITHIN(3 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.bx);
+        TEST_ASSERT_INT_WITHIN(3 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.ay);
+        TEST_ASSERT_INT_WITHIN(3 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.by);
+    }
+    // No height: a drop falls from a radius above the LEDs, a tenth of half the largest extent, straight
+    // through its LED
+    for (int i = 0; i < 40; i++) pos[i] = { (uint8_t)(10 + 6 * i), 128, (uint8_t)(i & 3), 0 };
+    geoFinish(g, pos, 40, true, false);
+    slope = rainSlope(g, 40);
+    TEST_ASSERT_EQUAL_UINT32(10 * 127 * RAIN_SUB / 100, rainDropRadius(g));
+    for (int j = 0; j < 40; j++) {
+        rainDropWay(d, g, slope, j);
+        TEST_ASSERT_EQUAL_INT(3 * RAIN_SUB + 203, d.az);
+        TEST_ASSERT_EQUAL_INT(-203, d.bz);
+        TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.ax);
+        TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.bx);
+    }
+}
+
+// the most light LED j gets, 0..255, of the drop born for it, over its life
+static int dropLightsItsLed(const LedGeometry& g, const RainSlope& slope, int count, int j, Color* out) {
+    RainDrop drops[RAIN_DROPS];
+    rainDropsBegin(drops);
+    rainDropBorn(drops, g, slope, g.count, j, Color(255, 255, 255));
+    int best = 0;
+    for (int age = 0; age < RAIN_DROP_LIFE; age++) {
+        drops[0].age = (uint8_t)age;
+        rainDropsDraw(drops, g, count, out);
+        if (out[j].r > best) best = out[j].r;
+    }
+    return best;
+}
+
+// in how many frames of its life the drop born for LED j lights any LED at all
+static int dropFramesLit(const LedGeometry& g, const RainSlope& slope, int count, int j, Color* out) {
+    RainDrop drops[RAIN_DROPS];
+    rainDropsBegin(drops);
+    rainDropBorn(drops, g, slope, g.count, j, Color(255, 255, 255));
+    int frames = 0;
+    for (int age = 0; age < RAIN_DROP_LIFE; age++) {
+        drops[0].age = (uint8_t)age;
+        rainDropsDraw(drops, g, count, out);
+        bool lit = false;
+        for (int i = 0; i < count && !lit; i++) lit = out[i].r > 0;
+        frames += lit;
+    }
+    return frames;
+}
+
+void test_rain_drop_of_an_odd_map_passes_its_led_all_the_same() {
+    static LedPos pos[220];
+    static Color out[220];
+    LedGeometry g;
+    RainDrop d;
+    // A table with a garland round its top, 127 from the axis, a small tree on it and a few LEDs down a leg:
+    // the side that fits these best is so steep that at the foot it is out of the numbers of the map. A side cut
+    // to them would turn about a place that is not the LED's; the drops fall straight down instead.
+    int n = 0;
+    for (int i = 0; i < 6; i++) pos[n++] = { 255, GEO_AXIS, (uint8_t)(25 * i), 0 };
+    for (int i = 0; i < 80; i++) {
+        const float a = i * 2.0f * 3.14159265f / 80;
+        pos[n++] = { (uint8_t)(GEO_AXIS + (int)floorf(127 * cosf(a) + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(127 * sinf(a) + 0.5f)), 150, 0 };
+    }
+    for (int i = 0; i < 120; i++) {
+        const float h = i / 119.0f, a = h * 10 * 2.0f * 3.14159265f, r = 20 * (1 - h);
+        pos[n++] = { (uint8_t)(GEO_AXIS + (int)floorf(r * cosf(a) + 0.5f)), (uint8_t)(GEO_AXIS + (int)floorf(r * sinf(a) + 0.5f)), (uint8_t)(150 + 105 * h), 0 };
+    }
+    geoFinish(g, pos, n, true, false);
+    RainSlope slope = rainSlope(g, n);
+    TEST_ASSERT_TRUE(slope.round);
+    TEST_ASSERT_TRUE(slope.at - slope.by * 25.5f > 255.0f); // the side at the foot of the way
+    for (int j = 0; j < n; j++) TEST_ASSERT_TRUE(dropLightsItsLed(g, slope, n, j, out) >= 150);
+    rainDropWay(d, g, slope, 6 + 10); // a LED of the ring
+    TEST_ASSERT_EQUAL_INT(pos[16].x * RAIN_SUB, d.ax);
+    TEST_ASSERT_EQUAL_INT(pos[16].x * RAIN_SUB, d.bx);
+
+    // A side that is nowhere, on the axis at every height, and a LED on the axis: straight down through it
+    RainSlope none;
+    none.round = true;
+    pos[0] = { GEO_AXIS, GEO_AXIS, 100, 0 };
+    rainDropWay(d, g, none, 0);
+    TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.ax);
+    TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.bx);
+    TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.ay);
+    TEST_ASSERT_EQUAL_INT(GEO_AXIS * RAIN_SUB, d.by);
+
+    // Two layers a unit apart and one LED high above them: whatever the map, the ways stay within the numbers
+    // a ball is drawn by
+    for (int i = 0; i < 40; i++) pos[i] = { (uint8_t)(i < 20 ? 128 : 255), (uint8_t)(i < 20 ? 128 : 1), (uint8_t)(i >= 20), 0 };
+    pos[39] = { 250, 5, 255, 0 };
+    geoFinish(g, pos, 40, true, false);
+    for (int round = 0; round < 2; round++) {
+        slope = rainSlope(g, 40);
+        if (round) {
+            slope.round = true;
+            slope.by = 3;
+        }
+        for (int j = 0; j < 40; j++) {
+            rainDropWay(d, g, slope, j);
+            const int16_t ends[] = { d.ax, d.ay, d.bx, d.by };
+            for (int16_t v : ends) TEST_ASSERT_TRUE(v >= -6200 && v <= 2048 + 6200);
+            TEST_ASSERT_TRUE(dropLightsItsLed(g, slope, 40, j, out) >= 150);
+        }
+    }
+}
+
+void test_rain_drop_leaves_a_led_far_outside_the_tree_to_fall() {
+    // A tree 255 tall, 60 from the axis at its foot; at the height of 128 its side is 30 from the axis, and a
+    // drop is 25.5 in radius: it passes its LED within 19.1
+    static LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    RainDrop d;
+    for (int out = 60; out <= 80; out += 10) {
+        makeTree(pos, TREE_LEDS, 8);
+        pos[TREE_LEDS / 2] = { (uint8_t)(GEO_AXIS + out), GEO_AXIS, 128, 0 };
+        geoFinish(g, pos, TREE_LEDS, true, true);
+        const RainSlope slope = rainSlope(g, TREE_LEDS);
+        TEST_ASSERT_TRUE(slope.round);
+        const float here = slope.at + slope.by * 128;
+        TEST_ASSERT_FLOAT_WITHIN(3.0f, 30.0f, here);
+        rainDropWay(d, g, slope, TREE_LEDS / 2);
+        if (out == 60) {
+            // the side let out 1.36 times: from near the axis at the top, past the LED 19 units inside of it
+            TEST_ASSERT_TRUE((60 - 19.1f) * 16 <= RAIN_DROP_OUT * here);
+            TEST_ASSERT_INT_WITHIN(12 * RAIN_SUB, GEO_AXIS * RAIN_SUB, d.ax);
+            TEST_ASSERT_FLOAT_WITHIN(2.0f * RAIN_SUB, (GEO_AXIS + 60 - 19.1f) * RAIN_SUB, dropWayAt(d.ax, d.bx, d, 128));
+        } else {
+            // 1.7 times and 2 times would be too far, the limit is 1.5: straight down
+            TEST_ASSERT_TRUE((out - 19.1f) * 16 > RAIN_DROP_OUT * here);
+            TEST_ASSERT_TRUE((out - 19.1f) / here > (out == 70 ? 1.54f : 1.84f) && (out - 19.1f) / here < (out == 70 ? 1.89f : 2.26f));
+            TEST_ASSERT_EQUAL_INT((GEO_AXIS + out) * RAIN_SUB, d.ax);
+            TEST_ASSERT_EQUAL_INT((GEO_AXIS + out) * RAIN_SUB, d.bx);
+        }
+    }
+}
+
+void test_rain_drop_falls_through_its_led_on_a_level_net() {
+    // A net under a ceiling, 10 by 10 LEDs with next to no height: it goes round the axis as a tree does, but
+    // its LEDs are everywhere and not at one distance from it
+    LedPos pos[100];
+    for (int i = 0; i < 100; i++) pos[i] = { (uint8_t)(28 + 22 * (i % 10)), (uint8_t)(28 + 22 * (i / 10)), (uint8_t)(i & 3), 0 };
+    LedGeometry g;
+    geoFinish(g, pos, 100, true, false);
+    TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_VOLUME, sweepShape(g, 100).kind);
+    RainSlope slope = rainSlope(g, 100);
+    TEST_ASSERT_FALSE(slope.round);
+    TEST_ASSERT_FALSE(slope.line);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, slope.by);
+    RainDrop d;
+    Color out[100];
+    for (int j = 0; j < 100; j++) {
+        rainDropWay(d, g, slope, j);
+        TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.ax);
+        TEST_ASSERT_EQUAL_INT(pos[j].x * RAIN_SUB, d.bx);
+        TEST_ASSERT_EQUAL_INT(pos[j].y * RAIN_SUB, d.ay);
+        TEST_ASSERT_EQUAL_INT(pos[j].y * RAIN_SUB, d.by);
+        TEST_ASSERT_TRUE(dropLightsItsLed(g, slope, 100, j, out) >= 250);
+    }
+    // The same net with a height: a ripple of 22 units, a tilt of 27, a roof of 99. No LED is left without its
+    // drops. And as no LED has another above it or below it, a drop falls past its LED alone: one from above
+    // the highest LED would be in the air for most of its second, and the net dark for half of the time.
+    for (int kind = 0; kind < 3; kind++) {
+        for (int i = 0; i < 100; i++) pos[i].z = (uint8_t)(kind == 0 ? (i * 7) % 23 : kind == 1 ? 3 * (i / 10) : 11 * (i / 10));
+        geoFinish(g, pos, 100, true, false);
+        slope = rainSlope(g, 100);
+        TEST_ASSERT_FALSE(slope.line);
+        for (int j = 0; j < 100; j++) {
+            TEST_ASSERT_TRUE(dropLightsItsLed(g, slope, 100, j, out) >= 150);
+            // all of its life but the first frames, in which a drop that starts from rest has hardly moved.
+            // The roof is a tree to the drops, with a side that slants: there a way passes two LEDs at times,
+            // with nothing between them.
+            TEST_ASSERT_EQUAL_INT(kind == 2, slope.round);
+            TEST_ASSERT_TRUE(dropFramesLit(g, slope, 100, j, out) >= (kind == 2 ? 30 : 44));
+        }
+    }
+}
+
+void test_rain_drop_way_is_cut_to_where_it_lights() {
+    static LedPos pos[TREE_LEDS];
+    static Color out[TREE_LEDS];
+    LedGeometry g;
+    RainDrop d, whole;
+    // Down a wall of 10 columns a drop runs the whole of its column: nothing is cut
+    makeWall(pos, 0);
+    geoFinish(g, pos, 80, true, false);
+    RainSlope slope = rainSlope(g, 80);
+    for (int j = 0; j < 80; j += 7) {
+        rainDropWay(whole, g, slope, j);
+        d = whole;
+        rainDropTrim(d, g, 80);
+        TEST_ASSERT_INT_WITHIN(2, whole.az, d.az);
+        TEST_ASSERT_INT_WITHIN(2, whole.bz, d.bz);
+        TEST_ASSERT_EQUAL_INT(whole.ax, d.ax);
+        TEST_ASSERT_EQUAL_INT(whole.bx, d.bx);
+    }
+    // and down a tree it is cut at the foot alone, below the lowest turn of the wire on that side
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    slope = rainSlope(g, TREE_LEDS);
+    for (int j = 0; j < TREE_LEDS; j += 7) {
+        rainDropWay(whole, g, slope, j);
+        d = whole;
+        rainDropTrim(d, g, TREE_LEDS);
+        TEST_ASSERT_INT_WITHIN(2 * RAIN_SUB, whole.az, d.az);
+        TEST_ASSERT_TRUE(d.bz <= 10 * RAIN_SUB && d.bz >= whole.bz);
+        TEST_ASSERT_TRUE(dropFramesLit(g, slope, TREE_LEDS, j, out) >= 44);
+    }
+    // A wall with the upper half of one column missing: the drop of a LED below the gap starts where it
+    // touches the highest LED that is left there, a radius above it
+    makeWall(pos, 0);
+    for (int row = 4; row < 8; row++) pos[row * 10 + 3] = pos[row * 10 + 4]; // moved to the next column
+    geoFinish(g, pos, 80, true, false);
+    slope = rainSlope(g, 80);
+    rainDropWay(d, g, slope, 13);
+    rainDropTrim(d, g, 80);
+    TEST_ASSERT_INT_WITHIN(2, pos[33].z * RAIN_SUB + 203, d.az);
+    TEST_ASSERT_INT_WITHIN(2, -203, d.bz);
+    TEST_ASSERT_EQUAL_INT(pos[13].x * RAIN_SUB, d.ax);
+    TEST_ASSERT_EQUAL_INT(pos[13].x * RAIN_SUB, d.bx);
+    // A way that passes a LED aside is cut to the chord of the drop through it, shorter than its diameter
+    for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(100 + 10 * (i == 0)), 100, (uint8_t)(i == 0 ? 60 : 0), 0 };
+    geoFinish(g, pos, 10, true, false); // one LED at a height of 60, 10 units from the way; the rest at its foot
+    TEST_ASSERT_EQUAL_UINT32(203, rainDropRadius(g));
+    d.ax = d.bx = 100 * RAIN_SUB;
+    d.ay = d.by = 100 * RAIN_SUB;
+    d.az = 200 * RAIN_SUB;
+    d.bz = 30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    // half the chord: the root of 203^2 - 160^2, 125 sixteenths of a unit
+    TEST_ASSERT_INT_WITHIN(2, 60 * RAIN_SUB + 125, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 60 * RAIN_SUB - 125, d.bz);
+    // The same for a LED 12.53 units aside, all but out of the drop of 12.69 and beyond the radius in whole
+    // units by which the LEDs are sorted first: half the chord is the root of 203^2 - 200.5^2, 32
+    pos[0] = { 106, 111, 60, 0 };
+    d.az = 200 * RAIN_SUB;
+    d.bz = 30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_INT_WITHIN(2, 60 * RAIN_SUB + 32, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 60 * RAIN_SUB - 32, d.bz);
+    // A LED at 0.9988 of the radius, 202.76 sixteenths aside (197 and 48), is in the drop by the numbers and
+    // gets no light of it: the way is not cut to it, and as it passes no other LED, it is left as it is
+    pos[0] = { 112, 103, 60, 0 };
+    d.ax = d.bx = 100 * RAIN_SUB - 5;
+    d.az = 200 * RAIN_SUB;
+    d.bz = 30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_EQUAL_INT(200 * RAIN_SUB, d.az);
+    TEST_ASSERT_EQUAL_INT(30 * RAIN_SUB, d.bz);
+    // A way that begins and ends inside the drops round LEDs is not made longer
+    pos[0] = { 110, 100, 60, 0 };
+    d.ax = d.bx = 100 * RAIN_SUB;
+    d.az = 65 * RAIN_SUB;
+    d.bz = 5 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_EQUAL_INT(65 * RAIN_SUB, d.az);
+    TEST_ASSERT_EQUAL_INT(5 * RAIN_SUB, d.bz);
+    // The first LED that may be in the drop by whole numbers, 26 units aside of a drop of 24, is not in it; the
+    // first that is comes 90 units later. The way begins where the drop touches that one.
+    pos[0] = { 126, 100, 240, 0 };
+    pos[1] = { 100, 100, 150, 0 };
+    for (int i = 2; i < 10; i++) pos[i] = { 100, 100, 20, 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_UINT32(384, rainDropRadius(g));
+    d.ax = d.bx = 100 * RAIN_SUB;
+    d.ay = d.by = 100 * RAIN_SUB;
+    d.az = 250 * RAIN_SUB;
+    d.bz = -30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_INT_WITHIN(2, 150 * RAIN_SUB + 384, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 20 * RAIN_SUB - 384, d.bz);
+    // and the same from the other end: the last LED that may be in the drop, of 23 units here, is not in it
+    pos[0] = { 126, 100, 0, 0 };
+    for (int i = 2; i < 10; i++) pos[i] = { 100, 100, 230, 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_UINT32(368, rainDropRadius(g));
+    d.az = 260 * RAIN_SUB;
+    d.bz = -30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_INT_WITHIN(2, 230 * RAIN_SUB + 368, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 150 * RAIN_SUB - 368, d.bz);
+    // The first LED the drop passes for sure, 21 units aside, is not the first it touches: one on the way 10
+    // units later is, being in the drop for all its 24 units of radius and not for 11.6 of them
+    pos[0] = { 200, 200, 240, 0 };
+    pos[1] = { 121, 100, 150, 0 };
+    pos[2] = { 100, 100, 140, 0 };
+    for (int i = 3; i < 10; i++) pos[i] = { 100, 100, 20, 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_UINT32(384, rainDropRadius(g));
+    d.az = 250 * RAIN_SUB;
+    d.bz = -30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_INT_WITHIN(2, 140 * RAIN_SUB + 384, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 20 * RAIN_SUB - 384, d.bz);
+    // Nor is a LED that is on the line of the way, but 40 units before its start, where the drop never is
+    pos[0] = { 100, 100, 240, 0 };
+    pos[1] = { 100, 100, 100, 0 };
+    for (int i = 2; i < 10; i++) pos[i] = { 100, 100, 20, 0 };
+    geoFinish(g, pos, 10, true, false);
+    TEST_ASSERT_EQUAL_UINT32(384, rainDropRadius(g));
+    d.az = 200 * RAIN_SUB;
+    d.bz = -30 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_INT_WITHIN(2, 100 * RAIN_SUB + 384, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 20 * RAIN_SUB - 384, d.bz);
+    // or 40 units after its end
+    for (int i = 0; i < 10; i++) pos[i] = { 100, 100, (uint8_t)(i == 0 ? 0 : i == 1 ? 140 : 240), 0 };
+    geoFinish(g, pos, 10, true, false);
+    d.az = 270 * RAIN_SUB;
+    d.bz = 40 * RAIN_SUB;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_INT_WITHIN(2, 240 * RAIN_SUB + 384, d.az);
+    TEST_ASSERT_INT_WITHIN(2, 140 * RAIN_SUB - 384, d.bz);
+    for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(100 + 10 * (i == 0)), 100, (uint8_t)(i == 0 ? 60 : 0), 0 };
+    geoFinish(g, pos, 10, true, false);
+    // A way that passes no LED is left as it is, and so is one of no length
+    d.ax = d.bx = 200 * RAIN_SUB;
+    d.ay = d.by = 200 * RAIN_SUB;
+    d.az = 300;
+    d.bz = -300;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_EQUAL_INT(300, d.az);
+    TEST_ASSERT_EQUAL_INT(-300, d.bz);
+    d.ax = d.bx = 100 * RAIN_SUB;
+    d.ay = d.by = 100 * RAIN_SUB;
+    d.bz = d.az;
+    rainDropTrim(d, g, 10);
+    TEST_ASSERT_EQUAL_INT(300, d.az);
+    TEST_ASSERT_EQUAL_INT(300, d.bz);
+    // the ends as far off as they can be, and a LED on the way: the numbers hold
+    pos[1] = { 50, 50, 50, 0 };
+    d.ax = d.ay = d.az = 32767;
+    d.bx = d.by = d.bz = -32767;
+    rainDropTrim(d, g, 10);
+    // the radius, 203, along a line that goes by all three: 117 by each
+    TEST_ASSERT_INT_WITHIN(3, 50 * RAIN_SUB + 117, d.az);
+    TEST_ASSERT_INT_WITHIN(3, 50 * RAIN_SUB + 117, d.ax);
+    TEST_ASSERT_INT_WITHIN(3, 50 * RAIN_SUB - 117, d.bz);
+    TEST_ASSERT_INT_WITHIN(3, 50 * RAIN_SUB - 117, d.by);
+}
+
+// how far, in units, a LED is from the line of a drop
+static float dropWayMisses(const RainDrop& d, const LedPos& p) {
+    const float ax = d.ax / (float)RAIN_SUB, ay = d.ay / (float)RAIN_SUB, az = d.az / (float)RAIN_SUB;
+    const float ux = d.bx / (float)RAIN_SUB - ax, uy = d.by / (float)RAIN_SUB - ay, uz = d.bz / (float)RAIN_SUB - az;
+    const float px = p.x - ax, py = p.y - ay, pz = p.z - az;
+    const float t = (px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz);
+    const float ex = px - t * ux, ey = py - t * uy, ez = pz - t * uz;
+    return sqrtf(ex * ex + ey * ey + ez * ez);
+}
+
+void test_rain_drop_runs_down_a_line_that_slants() {
+    // The rail of a staircase: 60 LEDs from one corner of a wall to the other, across the axis. The distance
+    // from the axis tells nothing of the height here; the drops run along the line all the same.
+    LedPos pos[60];
+    LedGeometry g;
+    RainDrop d;
+    const int rises[] = { 180, 80, 255 }; // as tall as wide, a gentle rail, a steep one
+    for (int rise : rises) {
+        const int run = rise == 255 ? 80 : rise == 80 ? 254 : 180;
+        for (int i = 0; i < 60; i++) {
+            pos[i] = { (uint8_t)(GEO_AXIS - run / 2 + run * i / 59), (uint8_t)(GEO_AXIS + (i & 1)), (uint8_t)(rise * i / 59), 0 };
+        }
+        geoFinish(g, pos, 60, true, false);
+        TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_LINE, sweepShape(g, 60).kind);
+        const RainSlope slope = rainSlope(g, 60);
+        TEST_ASSERT_TRUE(slope.line);
+        TEST_ASSERT_FALSE(slope.round);
+        const float radius = rainDropRadius(g) / (float)RAIN_SUB;
+        for (int j = 0; j < 60; j += 11) {
+            rainDropWay(d, g, slope, j);
+            // one way for all of them: from above the upper end to below the lower one, past every LED
+            for (int i = 0; i < 60; i++) TEST_ASSERT_TRUE(dropWayMisses(d, pos[i]) < 2.0f);
+            TEST_ASSERT_TRUE(d.az > d.bz && d.ax > d.bx);
+            // it starts where it touches the upper end and ends where it leaves the lower one
+            const float tx = d.ax / (float)RAIN_SUB - pos[59].x, tz = d.az / (float)RAIN_SUB - pos[59].z;
+            TEST_ASSERT_FLOAT_WITHIN(1.5f, radius, sqrtf(tx * tx + tz * tz));
+            const float fx = d.bx / (float)RAIN_SUB - pos[0].x, fz = d.bz / (float)RAIN_SUB - pos[0].z;
+            TEST_ASSERT_FLOAT_WITHIN(1.5f, radius, sqrtf(fx * fx + fz * fz));
+        }
+        // on its way it lights LEDs in nearly every frame
+        RainDrop drops[RAIN_DROPS];
+        Color out[60];
+        rainDropsBegin(drops);
+        TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, 30, Color(255, 255, 255)));
+        int dark = 0;
+        for (int age = 0; age < RAIN_DROP_LIFE; age++) {
+            drops[0].age = (uint8_t)age;
+            rainDropsDraw(drops, g, 60, out);
+            int lit = 0;
+            for (int i = 0; i < 60; i++) lit += out[i].r > 0;
+            if (lit == 0) dark++;
+        }
+        TEST_ASSERT_TRUE(dark <= 8); // its first frames, while it gains speed above the upper end
+    }
+
+    // A wire from a low hook to a high one, 254 apart and 85 up, that sags: a straight line while its LEDs are
+    // within three quarters of the radius of a drop, 9.5 units, of the line through them
+    static LedPos wire[100];
+    Color out[100];
+    const int sags[] = { 0, 9, 17, 40 };
+    for (int sag : sags) {
+        for (int i = 0; i < 100; i++) {
+            const float t = i / 99.0f, u = 2 * t - 1;
+            wire[i] = { (uint8_t)(1 + 254 * i / 99), GEO_AXIS, (uint8_t)floorf(40 + 85 * t - sag * (1 - u * u) + 0.5f), 0 };
+        }
+        geoFinish(g, wire, 100, true, false);
+        TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_LINE, sweepShape(g, 100).kind);
+        const RainSlope slope = rainSlope(g, 100);
+        TEST_ASSERT_EQUAL_INT(sag <= 17, slope.line);
+        // Straight or not, every LED of it, the lowest ones too, is lit by the drops. Where it is a line, the
+        // few at its ends that the sag has taken farther from it than that get less, but not nothing.
+        for (int j = 0; j < 100; j++) TEST_ASSERT_TRUE(dropLightsItsLed(g, slope, 100, j, out) >= (slope.line ? 100 : 150));
+        if (!slope.line) continue;
+        rainDropWay(d, g, slope, 50);
+        TEST_ASSERT_TRUE(d.az > d.bz && d.ax > d.bx);
+        TEST_ASSERT_TRUE(d.bx < 0 && d.ax > 255 * RAIN_SUB); // past both of its ends
+    }
+    // A few LEDs that the map has put elsewhere do not unmake a straight line, and its way does not reach out
+    // for them; one in ten does
+    for (int strays = 6; strays <= 10; strays += 4) {
+        for (int i = 0; i < 100; i++) wire[i] = { (uint8_t)(1 + 254 * i / 99), GEO_AXIS, (uint8_t)(40 + 85 * i / 99), 0 };
+        for (int i = 0; i < strays; i++) wire[10 * i + 5].z = (uint8_t)(wire[10 * i + 5].z + (i & 1 ? 60 : -40));
+        geoFinish(g, wire, 100, true, false);
+        if (sweepShape(g, 100).kind != SWEEP_SHAPE_LINE) continue;
+        const RainSlope slope = rainSlope(g, 100);
+        TEST_ASSERT_EQUAL_INT(strays <= 6, slope.line);
+    }
+
+    // A wire that sags between two hooks at one height is no straight line: its drops fall through their LEDs
+    for (int i = 0; i < 60; i++) {
+        const float u = (i - 29.5f) / 29.5f;
+        pos[i] = { (uint8_t)(GEO_AXIS - 120 + 240 * i / 59), GEO_AXIS, (uint8_t)floorf(50.0f * u * u + 0.5f), 0 };
+    }
+    geoFinish(g, pos, 60, true, false);
+    const RainSlope sag = rainSlope(g, 60);
+    TEST_ASSERT_FALSE(sag.line);
+    TEST_ASSERT_FALSE(sag.round);
+    rainDropWay(d, g, sag, 30);
+    TEST_ASSERT_EQUAL_INT(pos[30].x * RAIN_SUB, d.ax);
+    TEST_ASSERT_EQUAL_INT(pos[30].x * RAIN_SUB, d.bx);
+    TEST_ASSERT_EQUAL_INT(50 * RAIN_SUB + 203, d.az); // from above the hooks...
+    rainDropTrim(d, g, 60);
+    TEST_ASSERT_TRUE(d.az < 16 * RAIN_SUB); // ...which is cut to the wire at its lowest, where the LED is
+    TEST_ASSERT_TRUE(d.bz > -16 * RAIN_SUB);
+    // A level line with a little noise in its height and one LED of 60 far above it: straight, but it has
+    // no rise to run down. The same line rising by 30 has.
+    for (int rise = 0; rise <= 30; rise += 30) {
+        for (int i = 0; i < 60; i++) pos[i] = { (uint8_t)(8 + 4 * i), GEO_AXIS, (uint8_t)(rise * i / 59 + (i * 7) % 9), 0 };
+        pos[30].z = 90;
+        geoFinish(g, pos, 60, true, false);
+        TEST_ASSERT_EQUAL_INT(SWEEP_SHAPE_LINE, sweepShape(g, 60).kind);
+        TEST_ASSERT_EQUAL_INT(rise == 30, rainSlope(g, 60).line);
+    }
+    // A rail that goes down to the right: the drops run from its upper end, on the left, all the same. Three
+    // LEDs that the map has put aside beyond its lower end are no part of it: the way begins a radius of a drop,
+    // 24 units, above the rail and ends as much below it, and does not go on for the 43 units to those three.
+    for (int i = 0; i < 57; i++) pos[i] = { (uint8_t)(38 + 3 * i), GEO_AXIS, (uint8_t)(240 - 3 * i), 0 };
+    for (int i = 0; i < 3; i++) pos[57 + i] = { (uint8_t)(255 - i), GEO_AXIS, (uint8_t)(60 + 2 * i), 0 };
+    geoFinish(g, pos, 60, true, false);
+    const RainSlope down = rainSlope(g, 60);
+    TEST_ASSERT_TRUE(down.line);
+    rainDropWay(d, g, down, 40);
+    TEST_ASSERT_TRUE(d.az > d.bz && d.ax < d.bx);
+    const float fromTop = hypotf(d.ax / 16.0f - pos[0].x, d.az / 16.0f - pos[0].z);
+    const float fromFoot = hypotf(d.bx / 16.0f - pos[56].x, d.bz / 16.0f - pos[56].z);
+    TEST_ASSERT_TRUE(fromTop >= 23 && fromTop <= 31);
+    TEST_ASSERT_TRUE(fromFoot >= 23 && fromFoot <= 31);
+    TEST_ASSERT_TRUE(d.ax < pos[0].x * RAIN_SUB && d.bx > pos[56].x * RAIN_SUB);
+    // A level line, 22 units of noise in its height: nothing to run down, though the shape calls it a line
+    for (int i = 0; i < 60; i++) pos[i] = { (uint8_t)(8 + 4 * i), GEO_AXIS, (uint8_t)((i * 7) % 23), 0 };
+    geoFinish(g, pos, 60, true, false);
+    TEST_ASSERT_FALSE(rainSlope(g, 60).line);
+    // an upright pole has no slant to go by
+    for (int i = 0; i < 60; i++) pos[i] = { (uint8_t)(GEO_AXIS + i % 3), (uint8_t)(GEO_AXIS + (i & 1)), (uint8_t)(4 * i), 0 };
+    geoFinish(g, pos, 60, true, false);
+    TEST_ASSERT_FALSE(rainSlope(g, 60).line);
+}
+
+void test_rain_drop_gains_speed_all_the_way() {
+    // at rest at first: the share of the way is the square of the share of the time
+    TEST_ASSERT_EQUAL_INT32(1000, rainDropAt(1000, 6000, 0));
+    TEST_ASSERT_EQUAL_INT32(1000 + 5000 / 4, rainDropAt(1000, 6000, RAIN_DROP_LIFE / 2));
+    TEST_ASSERT_EQUAL_INT32(6000, rainDropAt(1000, 6000, RAIN_DROP_LIFE));
+    // down the tallest garland there is, from 4488 to -408: every frame farther than in the one before
+    int32_t was = 4488, step = 0;
+    for (int age = 1; age <= RAIN_DROP_LIFE; age++) {
+        const int32_t at = rainDropAt(4488, -408, age);
+        TEST_ASSERT_TRUE(was - at > step);
+        step = was - at;
+        was = at;
+    }
+    TEST_ASSERT_EQUAL_INT32(-408, was);
+    // In its last frame it moves by less than half its radius: it never skips a LED on its way
+    TEST_ASSERT_TRUE(step < 408 / 2);
+    // and by 1/16 or 1/8 of a unit in its first: slowly, but in every frame
+    TEST_ASSERT_TRUE(rainDropAt(4488, -408, 1) < 4488 && rainDropAt(4488, -408, 1) >= 4488 - 2);
+}
+
+void test_rain_drop_is_a_ball_of_a_tenth_of_the_height_on_its_way() {
+    // a column of LEDs up the axis, 5 apart, 255 tall, and a drop that falls along it
+    LedPos pos[52];
+    for (int i = 0; i < 52; i++) pos[i] = { GEO_AXIS, GEO_AXIS, (uint8_t)(5 * i), 0 };
+    LedGeometry g;
+    geoFinish(g, pos, 52, true, false);
+    const RainSlope slope = rainSlope(g, 52);
+    RainDrop drops[RAIN_DROPS];
+    rainDropsBegin(drops);
+    Color out[52];
+    TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, 20, Color(0, 255, 0)));
+    // as it is born it touches the top from above: nothing is lit yet
+    rainDropsDraw(drops, g, 52, out);
+    for (int i = 0; i < 52; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+    int lowest = 52;
+    for (int age = 1; age < RAIN_DROP_LIFE; age++) {
+        drops[0].age = (uint8_t)age;
+        rainDropsDraw(drops, g, 52, out);
+        const float centre = rainDropAt(drops[0].az, drops[0].bz, age) / (float)RAIN_SUB;
+        int first = 52, last = -1;
+        for (int i = 0; i < 52; i++) {
+            const float away = fabsf(5.0f * i - centre) / 25.5f;
+            if (away >= 1) TEST_ASSERT_TRUE(sameColor(Color(), out[i])); // 25.5 units: a tenth of the height
+            else TEST_ASSERT_UINT8_WITHIN(2, 255 * (1 - away * away * away * away), out[i].g);
+            TEST_ASSERT_EQUAL_UINT8(0, out[i].r);
+            if (out[i].g > 0 && i < first) first = i;
+            if (out[i].g > 0) last = i;
+        }
+        TEST_ASSERT_TRUE(last >= first);     // seen in every frame of its way
+        TEST_ASSERT_TRUE(last - first < 11); // 51 units across, 5 between the LEDs
+        TEST_ASSERT_TRUE(first <= lowest);   // never back up
+        lowest = first;
+    }
+    TEST_ASSERT_EQUAL_INT(0, lowest); // down to the foot
+    // a second later it has left the garland below its foot, and its place is free
+    static Color green[] = { 0x00FF00, 0x00FF00 };
+    Palette palGreen = { 2, green };
+    drops[0].age = RAIN_DROP_LIFE - 1;
+    rainDropsStep(drops, g, slope, 0, palGreen);
+    TEST_ASSERT_EQUAL_UINT8(RAIN_DROP_LIFE, drops[0].age);
+    rainDropsDraw(drops, g, 52, out);
+    for (int i = 0; i < 52; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
+}
+
+void test_rain_drops_are_born_three_times_a_second() {
+    LedPos pos[TREE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    const RainSlope slope = rainSlope(g, TREE_LEDS);
+    RainDrop drops[RAIN_DROPS + 1];
+    rainDropsBegin(drops);
+    drops[RAIN_DROPS].age = 33; // not one of them
+    rngState = 11;
+    int born = 0, most = 0, since = 0, longest = 0, forced = 0, dark = 0;
+    int sides[4] = { 0, 0, 0, 0 };
+    Color out[TREE_LEDS];
+    for (int frame = 0; frame < 1000 * RAIN_FRAMES_PER_SECOND; frame++) {
+        // a frame as the effect makes it
+        rainDropsDraw(drops, g, TREE_LEDS, out);
+        int lit = 0;
+        for (int i = 0; i < TREE_LEDS; i++) lit += out[i].r + out[i].g + out[i].b > 0;
+        if (lit == 0 && frame >= RAIN_DROP_LIFE) dark++;
+        rainDropsStep(drops, g, slope, TREE_LEDS, pal);
+        since++;
+        int alive = 0;
+        for (int k = 0; k < RAIN_DROPS; k++) {
+            const RainDrop& d = drops[k];
+            if (d.age < RAIN_DROP_LIFE) alive++;
+            if (d.age != 0) continue;
+            born++;
+            if (since > longest) longest = since;
+            if (since == RAIN_DROP_WAIT) forced++;
+            since = 0;
+            TEST_ASSERT_TRUE(sweepIsLit(d.color));
+            // down any side of the tree
+            sides[(d.bx > GEO_AXIS * RAIN_SUB ? 1 : 0) + (d.by > GEO_AXIS * RAIN_SUB ? 2 : 0)]++;
+        }
+        if (alive > most) most = alive;
+    }
+    // Three a second by chance, and one more whenever the garland has waited RAIN_DROP_WAIT frames for a drop,
+    // which is every eleventh drop: 3.3 a second
+    TEST_ASSERT_INT_WITHIN(200, 3280, born);
+    TEST_ASSERT_EQUAL_INT(RAIN_DROP_WAIT, longest);
+    TEST_ASSERT_INT_WITHIN(40, born / 11, forced);
+    TEST_ASSERT_EQUAL_INT(0, dark); // so the tree is never dark
+    for (int side : sides) TEST_ASSERT_INT_WITHIN(150, born / 4, side);
+    TEST_ASSERT_TRUE(most >= 7);
+    TEST_ASSERT_EQUAL_UINT8(33, drops[RAIN_DROPS].age);
+
+    // a drop without room is not born
+    rainDropsBegin(drops);
+    for (int k = 0; k < RAIN_DROPS; k++) TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, k, Color(1, 2, 3)));
+    TEST_ASSERT_FALSE(rainDropBorn(drops, g, slope, g.count, 50, Color(4, 5, 6)));
+    drops[3].age = RAIN_DROP_LIFE;
+    TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, 50, Color(4, 5, 6)));
+    TEST_ASSERT_TRUE(sameColor(Color(4, 5, 6), drops[3].color));
+}
+
+void test_rain_drops_overlap_by_adding_their_colors() {
+    LedPos pos[52];
+    for (int i = 0; i < 52; i++) pos[i] = { GEO_AXIS, GEO_AXIS, (uint8_t)(5 * i), 0 };
+    LedGeometry g;
+    geoFinish(g, pos, 52, true, false);
+    const RainSlope slope = rainSlope(g, 52);
+    RainDrop drops[RAIN_DROPS];
+    rainDropsBegin(drops);
+    TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, 0, Color(255, 0, 0)));
+    TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, 0, Color(200, 100, 0)));
+    TEST_ASSERT_TRUE(rainDropBorn(drops, g, slope, g.count, 0, Color(0, 100, 255)));
+    drops[0].age = drops[1].age = drops[2].age = RAIN_DROP_LIFE / 2; // all three at one place
+    const int at = rainDropAt(drops[0].az, drops[0].bz, RAIN_DROP_LIFE / 2) / RAIN_SUB / 5; // the LED next to it
+    Color out[52];
+    rainDropsDraw(drops, g, 52, out);
+    TEST_ASSERT_EQUAL_UINT8(255, out[at].r);
+    TEST_ASSERT_UINT8_WITHIN(2, 200, out[at].g);
+    TEST_ASSERT_UINT8_WITHIN(2, 255, out[at].b);
+}
+
+// ---------- searchlight (searchlight.h) ----------
+
+static const int CONE_ROWS = 33, CONE_COLS = 32, CONE_LEDS = CONE_ROWS * CONE_COLS;
+
+// LEDs all over the side of a cone 255 units tall and 120 wide at the foot: CONE_ROWS heights, CONE_COLS LEDs
+// round the trunk at each, every other row turned by half a step
+static void makeCone(LedPos* pos) {
+    for (int row = 0; row < CONE_ROWS; row++) {
+        for (int col = 0; col < CONE_COLS; col++) {
+            float h = (float)row / (float)(CONE_ROWS - 1);
+            float a = ((float)col + 0.5f * (float)(row & 1)) / (float)CONE_COLS * 2.0f * 3.14159265f;
+            float r = 60.0f * (1.0f - h);
+            float x = r * cosf(a), y = r * sinf(a);
+            LedPos& p = pos[row * CONE_COLS + col];
+            p.x = (uint8_t)(GEO_AXIS + (int)floorf(x + 0.5f));
+            p.y = (uint8_t)(GEO_AXIS + (int)floorf(y + 0.5f));
+            p.z = (uint8_t)floorf(h * 255.0f + 0.5f);
+            p.az = geoAzimuth((int32_t)floorf(x * 100.0f), (int32_t)floorf(y * 100.0f));
+        }
+    }
+}
+
+// one spot of a colour that does not change, at rest: its middle at the azimuth `az` (LedPos::az) and the height z
+static Searchlight oneSpot(const LedGeometry& g, int count, int az, int z, uint32_t color) {
+    Searchlight s;
+    s.side = searchSide(g, count);
+    s.count = 1;
+    s.tick = 1; // the speeds are not changed in the next frame
+    s.spots[0].turn = (uint16_t)(az << 8);
+    s.spots[0].z = z * 256;
+    s.spots[0].aimTurn = s.spots[0].turn;
+    s.spots[0].aimZ = s.spots[0].z;
+    s.spots[0].from = s.spots[0].to = Color(color);
+    return s;
+}
+
+// the light of a white spot at a LED, 0..255, as the header promises it: by the distance along the side
+static float spotLight(const SearchSide& side, const LedPos& p, int az, int z) {
+    const float up = fabsf((float)p.z - (float)z) * (float)side.slant / 256.0f;
+    int d = abs((int)p.az - az);
+    if (d > 128) d = 256 - d;
+    float r = ((float)side.at + (float)side.by * ((float)p.z + (float)z) / 2.0f / 16.0f) / 16.0f; // halfway between them
+    if (r < 0) r = 0;
+    const float arc = (float)d * 2.0f * 3.14159265f / 256.0f * r;
+    const float radius = (float)side.radius / 16.0f;
+    const float light = 255.0f * (1.0f - (up * up + arc * arc) / (radius * radius));
+    return light < 0 ? 0 : light;
+}
+
+void test_searchlight_is_for_a_garland_round_a_tree() {
+    static LedPos pos[CONE_LEDS];
+    LedGeometry g;
+    makeTree(pos, TREE_LEDS, 8);
+    geoFinish(g, pos, TREE_LEDS, true, true);
+    TEST_ASSERT_TRUE(searchlightFits(g, TREE_LEDS));
+    // the guess of a tree is no map
+    geoFinish(g, pos, TREE_LEDS, false, true);
+    TEST_ASSERT_FALSE(searchlightFits(g, TREE_LEDS));
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    TEST_ASSERT_TRUE(searchlightFits(g, CONE_LEDS));
+    geoFinish(g, pos, 0, true, true);
+    TEST_ASSERT_FALSE(searchlightFits(g, 0));
+
+    // a column has a side to unroll as well
+    for (int i = 0; i < 100; i++) {
+        const float a = (float)i * 0.6f;
+        pos[i].x = (uint8_t)(GEO_AXIS + (int)floorf(30.0f * cosf(a) + 0.5f));
+        pos[i].y = (uint8_t)(GEO_AXIS + (int)floorf(30.0f * sinf(a) + 0.5f));
+        pos[i].z = (uint8_t)(i * 2);
+        pos[i].az = geoAzimuth((int32_t)(3000.0f * cosf(a)), (int32_t)(3000.0f * sinf(a)));
+    }
+    geoFinish(g, pos, 100, true, true);
+    TEST_ASSERT_TRUE(searchlightFits(g, 100));
+    // ...but not a hoop that lies: it has no height (SWEEP_MIN_EXTENT)
+    for (int i = 0; i < 100; i++) pos[i].z = (uint8_t)(i % 19);
+    geoFinish(g, pos, 100, true, true);
+    TEST_ASSERT_FALSE(searchlightFits(g, 100));
+    for (int i = 0; i < 100; i++) pos[i].z = (uint8_t)(i % 21);
+    geoFinish(g, pos, 100, true, true);
+    TEST_ASSERT_TRUE(searchlightFits(g, 100));
+
+    // a wall, whichever way it faces, a line that slants and a pole do not go round the axis
+    for (int yaw = 0; yaw < 180; yaw += 30) {
+        makeWall(pos, (float)yaw);
+        geoFinish(g, pos, 80, true, false);
+        TEST_ASSERT_FALSE(searchlightFits(g, 80));
+    }
+    for (int i = 0; i < 100; i++) {
+        pos[i].x = (uint8_t)(10 + i * 2);
+        pos[i].y = GEO_AXIS;
+        pos[i].z = (uint8_t)i;
+        pos[i].az = (uint8_t)(i < 59 ? 128 : 0);
+    }
+    geoFinish(g, pos, 100, true, false);
+    TEST_ASSERT_FALSE(searchlightFits(g, 100));
+    for (int i = 0; i < 100; i++) {
+        pos[i].x = pos[i].y = GEO_AXIS;
+        pos[i].z = (uint8_t)(i * 2);
+        pos[i].az = 0;
+    }
+    geoFinish(g, pos, 100, true, false);
+    TEST_ASSERT_FALSE(searchlightFits(g, 100));
+}
+
+void test_searchlight_side_is_the_side_of_the_tree() {
+    static LedPos pos[CONE_LEDS];
+    LedGeometry g;
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    const SearchSide side = searchSide(g, CONE_LEDS);
+    TEST_ASSERT_EQUAL_INT(255, side.height);
+    TEST_ASSERT_EQUAL_INT(255 * 16 * 30 / 100, side.radius);       // 30 % of the height, in 1/16 of a unit
+    TEST_ASSERT_INT_WITHIN(16, 60 * 16, side.at);                  // 60 units from the axis at the foot
+    TEST_ASSERT_INT_WITHIN(2, -60 * 256 / 255, side.by);           // ...and none at the top
+    TEST_ASSERT_INT_WITHIN(1, 263, side.slant);                    // the root of 1 + (60 / 255)^2
+    TEST_ASSERT_INT_WITHIN(16, 60 * 16, searchSideAt(side, 0));
+    TEST_ASSERT_INT_WITHIN(16, 30 * 16, searchSideAt(side, 255 * 16 / 2));
+    TEST_ASSERT_INT_WITHIN(16, 0, searchSideAt(side, 255 * 16));
+    TEST_ASSERT_EQUAL_INT(0, searchSideAt(side, 2 * 255 * 16));    // above the top there is no tree
+    TEST_ASSERT_EQUAL_INT(4095, searchSideAt(side, -100000));      // and nothing overflows far below it
+
+    // a column: upright, as far from the axis at every height
+    for (int i = 0; i < 100; i++) {
+        const float a = (float)i * 0.6f;
+        pos[i].x = (uint8_t)(GEO_AXIS + (int)floorf(30.0f * cosf(a) + 0.5f));
+        pos[i].y = (uint8_t)(GEO_AXIS + (int)floorf(30.0f * sinf(a) + 0.5f));
+        pos[i].z = (uint8_t)(i * 2);
+    }
+    geoFinish(g, pos, 100, true, true);
+    const SearchSide column = searchSide(g, 100);
+    TEST_ASSERT_EQUAL_INT(0, column.by);
+    TEST_ASSERT_EQUAL_INT(256, column.slant);
+    TEST_ASSERT_INT_WITHIN(8, 30 * 16, column.at);
+    TEST_ASSERT_EQUAL_INT(198 * 16 * 30 / 100, column.radius);
+}
+
+void test_searchlight_spot_is_a_circle_on_the_side() {
+    static LedPos pos[CONE_LEDS + 3];
+    static Color out[CONE_LEDS + 3];
+    LedGeometry g;
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    const int places[][2] = { { 64, 100 }, { 0, 40 }, { 250, 128 }, { 130, 200 }, { 5, 0 }, { 200, 255 } };
+    for (const int* place : places) {
+        const int az = place[0], z = place[1];
+        const Searchlight s = oneSpot(g, CONE_LEDS, az, z, 0xFFFFFF);
+        // three LEDs more: in the middle of the spot, at the same place deep in the tree, and across the trunk
+        pos[CONE_LEDS] = { GEO_AXIS, GEO_AXIS, (uint8_t)z, (uint8_t)az };
+        pos[CONE_LEDS + 1] = { GEO_AXIS + 1, GEO_AXIS, (uint8_t)z, (uint8_t)az };
+        pos[CONE_LEDS + 2] = { GEO_AXIS, GEO_AXIS, (uint8_t)z, (uint8_t)(az + 128) };
+        searchlightDraw(s, pos, CONE_LEDS + 3, out);
+        int lit = 0;
+        for (int i = 0; i < CONE_LEDS + 3; i++) {
+            TEST_ASSERT_EQUAL_UINT8(out[i].r, out[i].g);
+            TEST_ASSERT_EQUAL_UINT8(out[i].r, out[i].b);
+            TEST_ASSERT_FLOAT_WITHIN(3.0f, spotLight(s.side, pos[i], az, z), (float)out[i].r);
+            if (out[i].r > 0) lit++;
+        }
+        TEST_ASSERT_EQUAL_UINT8(255, out[CONE_LEDS].r);
+        TEST_ASSERT_EQUAL_UINT8(255, out[CONE_LEDS + 1].r); // how deep in the branches a LED is does not count
+        // a part of the tree is lit, not all of it
+        TEST_ASSERT_TRUE(lit > CONE_LEDS / 20);
+        TEST_ASSERT_TRUE(lit < CONE_LEDS * 3 / 4);
+    }
+    // In the middle of the height the tree is 30 units thick, half a turn round it is 94 units, and the radius of
+    // a spot is 76: the LED across the trunk is dark. A spot is as wide as it is tall: 76 units either way.
+    const Searchlight s = oneSpot(g, CONE_LEDS, 64, 128, 0xFFFFFF);
+    pos[CONE_LEDS] = { GEO_AXIS, GEO_AXIS, 128, 192 };
+    // a quarter of the radius up the side: 19 units along it are 18.5 of the height
+    pos[CONE_LEDS + 1] = { GEO_AXIS, GEO_AXIS, 128 + 18, 64 };
+    // ...and a quarter of it round the trunk, which is 30 units from the axis there: 0.64 rad, 26 of 256
+    pos[CONE_LEDS + 2] = { GEO_AXIS, GEO_AXIS, 128, 64 + 26 };
+    searchlightDraw(s, pos, CONE_LEDS + 3, out);
+    TEST_ASSERT_EQUAL_UINT8(0, out[CONE_LEDS].r);
+    TEST_ASSERT_UINT8_WITHIN(6, 239, out[CONE_LEDS + 1].r); // 255 * (1 - 1/16)
+    TEST_ASSERT_UINT8_WITHIN(6, 239, out[CONE_LEDS + 2].r);
+
+    // Near the top the tree is thinner than the spot is wide: the spot goes all the way round it
+    const Searchlight top = oneSpot(g, CONE_LEDS, 64, 240, 0xFFFFFF);
+    for (int az = 0; az < 256; az += 16) {
+        pos[CONE_LEDS] = { GEO_AXIS, GEO_AXIS, 240, (uint8_t)az };
+        searchlightDraw(top, pos, CONE_LEDS + 1, out);
+        TEST_ASSERT_TRUE(out[CONE_LEDS].r >= 240);
+    }
+    // a spot that has left the tree by more than its radius lights nothing
+    const Searchlight gone = oneSpot(g, CONE_LEDS, 64, -80, 0xFFFFFF);
+    searchlightDraw(gone, pos, CONE_LEDS, out);
+    for (int i = 0; i < CONE_LEDS; i++) TEST_ASSERT_EQUAL_UINT8(0, out[i].r);
+    // ...and so does a searchlight with no spots, whatever was in the frame
+    Searchlight none = gone;
+    none.count = 0;
+    out[7] = Color(1, 2, 3);
+    searchlightDraw(none, pos, CONE_LEDS, out);
+    TEST_ASSERT_EQUAL_UINT8(0, out[7].g);
+}
+
+void test_searchlight_spots_add_up_until_a_channel_is_full() {
+    static LedPos pos[CONE_LEDS + 1];
+    static Color out[CONE_LEDS + 1];
+    LedGeometry g;
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    Searchlight s = oneSpot(g, CONE_LEDS, 64, 100, 0xC00000);
+    s.count = 3;
+    s.spots[1] = s.spots[0];
+    s.spots[1].from = s.spots[1].to = Color(0x80FF00);
+    s.spots[2] = s.spots[0];
+    s.spots[2].from = s.spots[2].to = Color(0x0000FF);
+    s.spots[2].turn = (uint16_t)(192 << 8); // across the trunk
+    pos[CONE_LEDS] = { GEO_AXIS, GEO_AXIS, 100, 64 };
+    searchlightDraw(s, pos, CONE_LEDS + 1, out);
+    TEST_ASSERT_EQUAL_UINT8(255, out[CONE_LEDS].r); // 192 and 128
+    TEST_ASSERT_EQUAL_UINT8(255, out[CONE_LEDS].g);
+    TEST_ASSERT_EQUAL_UINT8(0, out[CONE_LEDS].b);   // the third spot does not reach it
+    // where the third spot is, the two are not
+    pos[CONE_LEDS] = { GEO_AXIS, GEO_AXIS, 100, 192 };
+    searchlightDraw(s, pos, CONE_LEDS + 1, out);
+    TEST_ASSERT_EQUAL_UINT8(0, out[CONE_LEDS].r);
+    TEST_ASSERT_EQUAL_UINT8(0, out[CONE_LEDS].g);
+    TEST_ASSERT_EQUAL_UINT8(255, out[CONE_LEDS].b);
+    // halfway out of both spots: half of each colour
+    pos[CONE_LEDS] = { GEO_AXIS, GEO_AXIS, 100 + 52, 64 }; // 54 units along the side: 0.707 of the radius
+    searchlightDraw(s, pos, CONE_LEDS + 1, out);
+    TEST_ASSERT_UINT8_WITHIN(8, 96 + 64, out[CONE_LEDS].r);
+    TEST_ASSERT_UINT8_WITHIN(8, 128, out[CONE_LEDS].g);
+}
+
+void test_searchlight_begins_with_two_or_three_spots_at_rest() {
+    static LedPos pos[CONE_LEDS];
+    LedGeometry g;
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    int two = 0, three = 0;
+    for (unsigned seed = 1; seed <= 400; seed++) {
+        rngState = seed * 2654435761u;
+        Searchlight s;
+        searchlightBegin(s, g, CONE_LEDS, pal);
+        TEST_ASSERT_TRUE(s.count == 2 || s.count == 3);
+        if (s.count == 2) two++; else three++;
+        TEST_ASSERT_EQUAL_INT(0, s.tick);
+        for (int k = 0; k < s.count; k++) {
+            const SearchSpot& p = s.spots[k];
+            TEST_ASSERT_TRUE(p.z >= 0 && p.z <= 255 * 256);
+            TEST_ASSERT_TRUE(p.aimZ >= 0 && p.aimZ <= 255 * 256);
+            TEST_ASSERT_EQUAL_INT(0, p.vTurn);
+            TEST_ASSERT_EQUAL_INT(0, p.vZ);
+            TEST_ASSERT_TRUE(p.aimVTurn != 0 && p.aimVTurn >= -SEARCH_SPEED_MAX && p.aimVTurn < SEARCH_SPEED_MAX);
+            TEST_ASSERT_TRUE(p.aimVZ != 0 && p.aimVZ >= -SEARCH_SPEED_MAX && p.aimVZ < SEARCH_SPEED_MAX);
+            // the colours change out of step: the spots are apart by equal shares of the 10 s
+            TEST_ASSERT_EQUAL_INT(k * SEARCH_COLOR_FRAMES / s.count, p.frame);
+        }
+    }
+    // either as likely as the other
+    TEST_ASSERT_INT_WITHIN(50, 200, two);
+    TEST_ASSERT_EQUAL_INT(400, two + three);
+}
+
+void test_searchlight_spot_runs_after_its_aim() {
+    static LedPos pos[CONE_LEDS];
+    LedGeometry g;
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    const int32_t top = 255 * 256, step = top / SEARCH_STEP_FRAMES;
+    long near = 0, all = 0;
+    for (unsigned seed = 1; seed <= 10; seed++) {
+        rngState = seed * 2654435761u;
+        Searchlight s;
+        searchlightBegin(s, g, CONE_LEDS, pal);
+        for (int frame = 0; frame < 6000; frame++) {
+            const Searchlight was = s;
+            searchlightStep(s, pal);
+            TEST_ASSERT_EQUAL_INT((was.tick + 1) % SEARCH_SPEED_FRAMES, s.tick);
+            for (int k = 0; k < s.count; k++) {
+                const SearchSpot& b = was.spots[k];
+                const SearchSpot& p = s.spots[k];
+                // the spot moves by its speed, and the aim by its own, which is steady
+                TEST_ASSERT_EQUAL_INT32(b.z + b.vZ * step, p.z);
+                TEST_ASSERT_EQUAL_UINT16((uint16_t)(b.turn + searchTurn(s.side, p.z, b.vTurn * step)), p.turn);
+                TEST_ASSERT_EQUAL_INT32(b.aimZ + b.aimVZ * step, p.aimZ);
+                TEST_ASSERT_EQUAL_INT(b.aimVTurn, p.aimVTurn); // round the trunk one way for ever
+                TEST_ASSERT_EQUAL_INT(abs(b.aimVZ), abs(p.aimVZ));
+                // ...between the foot and the top, where it turns back
+                TEST_ASSERT_TRUE(p.aimZ >= -SEARCH_SPEED_MAX * step && p.aimZ <= top + SEARCH_SPEED_MAX * step);
+                if (p.aimZ < 0) TEST_ASSERT_TRUE(p.aimVZ > 0);
+                if (p.aimZ > top) TEST_ASSERT_TRUE(p.aimVZ < 0);
+                // The speed of the spot changes once in SEARCH_SPEED_FRAMES, by a step towards the aim: up or
+                // down, and round the trunk by the shorter way
+                if (was.tick != 0) {
+                    TEST_ASSERT_EQUAL_INT(b.vZ, p.vZ);
+                    TEST_ASSERT_EQUAL_INT(b.vTurn, p.vTurn);
+                } else {
+                    const int upwards = p.z > b.aimZ ? -1 : 1;
+                    const int round = (int16_t)(uint16_t)(p.turn - b.aimTurn) > 0 ? -1 : 1;
+                    int vZ = b.vZ + upwards, vTurn = b.vTurn + round;
+                    if (vZ > SEARCH_SPEED_MAX || vZ < -SEARCH_SPEED_MAX) vZ = b.vZ;
+                    if (vTurn > SEARCH_SPEED_MAX || vTurn < -SEARCH_SPEED_MAX) vTurn = b.vTurn;
+                    TEST_ASSERT_EQUAL_INT(vZ, p.vZ);
+                    TEST_ASSERT_EQUAL_INT(vTurn, p.vTurn);
+                }
+                // it swings about the aim, at times past the foot or the top, but never far away
+                TEST_ASSERT_TRUE(p.z > -top && p.z < 2 * top);
+                all++;
+                if (abs(p.z - p.aimZ) < top / 2) near++;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(near * 10 > all * 6); // most of the time within half the height of the aim
+
+    // The fastest: 0.8 of the height in a second. Up...
+    Searchlight s = oneSpot(g, CONE_LEDS, 0, 0, 0xFFFFFF);
+    s.spots[0].vZ = SEARCH_SPEED_MAX;
+    for (int frame = 0; frame < 10; frame++) searchlightStep(s, pal);
+    TEST_ASSERT_EQUAL_INT32(10 * SEARCH_SPEED_MAX * step, s.spots[0].z);
+    TEST_ASSERT_INT_WITHIN(top / 100, top * 8 / 10, 50 * SEARCH_SPEED_MAX * step);
+    // ...and round the trunk: 204 units of the 377 round the foot, 0.54 of a turn
+    s = oneSpot(g, CONE_LEDS, 0, 0, 0xFFFFFF);
+    s.spots[0].vTurn = SEARCH_SPEED_MAX;
+    uint32_t turned = 0;
+    for (int frame = 0; frame < 10; frame++) {
+        const uint16_t before = s.spots[0].turn;
+        searchlightStep(s, pal);
+        turned += (uint16_t)(s.spots[0].turn - before);
+    }
+    TEST_ASSERT_UINT32_WITHIN(300, 65536u * 204 / 377 / 5, turned);
+    // the same way along the side is a larger part of a turn where the tree is thinner
+    TEST_ASSERT_INT_WITHIN(4, 174, searchTurn(s.side, 0, 256));            // a unit of the 377 round the foot
+    TEST_ASSERT_INT_WITHIN(6, 232, searchTurn(s.side, 64 * 256, 256));     // three quarters as thick: 4/3 of it
+    TEST_ASSERT_EQUAL_INT(-searchTurn(s.side, 0, 256), searchTurn(s.side, 0, -256));
+    // At the very top the tree has no thickness, and a spot there would spin: where the tree is thinner than
+    // half the radius of a spot, 38 units from the axis, the turn is counted as round a trunk that thick
+    TEST_ASSERT_INT_WITHIN(6, 273, searchTurn(s.side, 255 * 256, 256));
+    TEST_ASSERT_EQUAL_INT(searchTurn(s.side, 255 * 256, 256), searchTurn(s.side, 128 * 256, 256));
+    TEST_ASSERT_EQUAL_INT(searchTurn(s.side, 255 * 256, 256), searchTurn(s.side, 400 * 256, 256));
+    TEST_ASSERT_EQUAL_INT(searchTurn(s.side, 0, 256), searchTurn(s.side, -100 * 256, 256));
+
+    // Round the trunk the spot goes after its aim by the shorter way: an aim a quarter of a turn back is
+    // behind it, not three quarters ahead
+    s = oneSpot(g, CONE_LEDS, 0, 100, 0xFFFFFF);
+    s.tick = 0;
+    s.spots[0].aimTurn = 0xC000;
+    searchlightStep(s, pal);
+    TEST_ASSERT_EQUAL_INT(-1, s.spots[0].vTurn);
+    s = oneSpot(g, CONE_LEDS, 0, 100, 0xFFFFFF);
+    s.tick = 0;
+    s.spots[0].aimTurn = 0x4000;
+    searchlightStep(s, pal);
+    TEST_ASSERT_EQUAL_INT(1, s.spots[0].vTurn);
+    // ...and across the place where the turn starts anew
+    s = oneSpot(g, CONE_LEDS, 250, 100, 0xFFFFFF);
+    s.tick = 0;
+    s.spots[0].aimTurn = 10 << 8;
+    searchlightStep(s, pal);
+    TEST_ASSERT_EQUAL_INT(1, s.spots[0].vTurn);
+}
+
+void test_searchlight_color_goes_to_the_next_one_in_ten_seconds() {
+    static LedPos pos[CONE_LEDS];
+    LedGeometry g;
+    makeCone(pos);
+    geoFinish(g, pos, CONE_LEDS, true, true);
+    TEST_ASSERT_EQUAL_INT(10 * RAIN_FRAMES_PER_SECOND, SEARCH_COLOR_FRAMES);
+    Searchlight s = oneSpot(g, CONE_LEDS, 0, 100, 0);
+    s.spots[0].from = Color(200, 0, 40);
+    s.spots[0].to = Color(0, 100, 240);
+    TEST_ASSERT_TRUE(sameColor(Color(200, 0, 40), searchSpotColor(s.spots[0])));
+    rngState = 99;
+    for (int frame = 1; frame < SEARCH_COLOR_FRAMES; frame++) {
+        searchlightStep(s, pal);
+        const Color c = searchSpotColor(s.spots[0]);
+        // evenly, straight from the one to the other
+        TEST_ASSERT_UINT8_WITHIN(2, 200 - 200 * frame / SEARCH_COLOR_FRAMES, c.r);
+        TEST_ASSERT_UINT8_WITHIN(2, 100 * frame / SEARCH_COLOR_FRAMES, c.g);
+        TEST_ASSERT_UINT8_WITHIN(2, 40 + 200 * frame / SEARCH_COLOR_FRAMES, c.b);
+    }
+    // then on from there to the next one
+    searchlightStep(s, pal);
+    TEST_ASSERT_EQUAL_INT(0, s.spots[0].frame);
+    TEST_ASSERT_TRUE(sameColor(Color(0, 100, 240), s.spots[0].from));
+    TEST_ASSERT_TRUE(sameColor(Color(0, 100, 240), searchSpotColor(s.spots[0])));
+    TEST_ASSERT_FALSE(sameColor(Color(0, 100, 240), s.spots[0].to));
+
+    // A colour is any place of the gradient of the palette. Of red, green and blue: from red to green and
+    // from green to blue, so two colours at most, never red with blue, and the two make 255.
+    int reds = 0, blues = 0, mixed = 0;
+    for (int n = 0; n < 2000; n++) {
+        const Color c = searchColor(pal);
+        TEST_ASSERT_TRUE(c.r == 0 || c.b == 0);
+        TEST_ASSERT_INT_WITHIN(2, 255, c.r + c.g + c.b);
+        if (c.r > 0) reds++;
+        if (c.b > 0) blues++;
+        if (c.g > 20 && c.g < 235) mixed++;
+    }
+    TEST_ASSERT_INT_WITHIN(150, 1000, reds);
+    TEST_ASSERT_INT_WITHIN(150, 1000, blues);
+    TEST_ASSERT_TRUE(mixed > 1400); // not the colours of the palette alone
+    // A place next to nothing after the gamma table is no colour for a spot: of the stripes with black
+    // between the colours there are many
+    for (int n = 0; n < 2000; n++) TEST_ASSERT_TRUE(sweepIsLit(searchColor(palStripes)));
+    // ...unless the palette has no other: then the spots are dark, and nothing hangs
+    Color dark[] = { 0x000000, 0x200000 };
+    Palette palDark = { 2, dark };
+    for (int n = 0; n < 100; n++) {
+        const Color c = searchColor(palDark);
+        TEST_ASSERT_TRUE(c.r <= 0x20 && c.g == 0 && c.b == 0);
+    }
+
+    // every spot in its own time: with three of them, one changes its aim of a colour every 3.3 s
+    rngState = 7;
+    do {
+        searchlightBegin(s, g, CONE_LEDS, pal);
+    } while (s.count != 3);
+    int changes = 0;
+    for (int frame = 0; frame < SEARCH_COLOR_FRAMES; frame++) {
+        const Searchlight was = s;
+        searchlightStep(s, pal);
+        int changed = 0;
+        for (int k = 0; k < 3; k++) {
+            if (s.spots[k].frame == 0) {
+                changed++;
+                TEST_ASSERT_TRUE(sameColor(was.spots[k].to, s.spots[k].from));
+            } else {
+                TEST_ASSERT_TRUE(sameColor(was.spots[k].from, s.spots[k].from));
+                TEST_ASSERT_TRUE(sameColor(was.spots[k].to, s.spots[k].to));
+            }
+        }
+        TEST_ASSERT_TRUE(changed <= 1);
+        changes += changed;
+    }
+    TEST_ASSERT_EQUAL_INT(3, changes);
+}
+
 // ---------- painting ----------
 
 void test_paint_message_sets_the_colors_of_its_leds() {
@@ -2793,6 +4603,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_has_enabled_other_is_whether_pick_finds_one);
     RUN_TEST(test_cycling_mask_skips_what_cannot_play);
     RUN_TEST(test_cycling_mask_leaves_the_stand_in_when_nothing_can_play);
+    RUN_TEST(test_masks_hold_sixteen_effects);
+    RUN_TEST(test_masks_hold_more_than_sixteen_effects);
     RUN_TEST(test_parse_time_of_day_valid);
     RUN_TEST(test_parse_time_of_day_invalid);
     RUN_TEST(test_format_time_of_day);
@@ -2806,6 +4618,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_schedule_repair_orders_and_drops);
     RUN_TEST(test_schedule_repair_leaves_one_interval_at_least);
     RUN_TEST(test_schedule_repair_leaves_something_to_play);
+    RUN_TEST(test_schedule_seal_keeps_an_effect_that_plays_alone_alone);
+    RUN_TEST(test_schedule_repair_seals_the_masks);
     RUN_TEST(test_schedule_of_the_night_mode);
     RUN_TEST(test_schedule_of_no_night);
     RUN_TEST(test_schedule_of_a_dark_night_is_off);
@@ -2888,6 +4702,38 @@ int main(int argc, char **argv) {
     RUN_TEST(test_fire_colors_go_from_the_first_to_the_last);
     RUN_TEST(test_fire_of_any_palette_comes_out_of_the_dark);
     RUN_TEST(test_fire_draws_every_led_by_its_place);
+    RUN_TEST(test_rain_ball_is_brightest_at_its_centre_and_dark_at_its_edge);
+    RUN_TEST(test_rain_ball_goes_by_the_distance_in_space);
+    RUN_TEST(test_rain_ball_peak_is_its_brightness_at_the_centre);
+    RUN_TEST(test_rain_balls_add_up_until_a_channel_is_full);
+    RUN_TEST(test_rain_ball_is_right_for_the_largest_and_the_farthest);
+    RUN_TEST(test_rain_circle_reach_goes_by_its_height);
+    RUN_TEST(test_rain_circle_spreads_and_goes_dim);
+    RUN_TEST(test_rain_circles_overlap_by_adding_their_colors);
+    RUN_TEST(test_rain_circles_are_born_at_the_leds_five_times_a_second);
+    RUN_TEST(test_rain_circle_without_room_is_not_born);
+    RUN_TEST(test_rain_colors_are_those_of_the_palette_that_are_seen);
+    RUN_TEST(test_rain_slope_is_how_the_garland_narrows);
+    RUN_TEST(test_rain_slope_of_leds_at_one_height_is_none);
+    RUN_TEST(test_rain_drop_runs_down_the_side_of_a_tree);
+    RUN_TEST(test_rain_drop_falls_straight_down_a_wall);
+    RUN_TEST(test_rain_drop_way_holds_for_any_garland);
+    RUN_TEST(test_rain_drop_of_an_odd_map_passes_its_led_all_the_same);
+    RUN_TEST(test_rain_drop_leaves_a_led_far_outside_the_tree_to_fall);
+    RUN_TEST(test_rain_drop_falls_through_its_led_on_a_level_net);
+    RUN_TEST(test_rain_drop_way_is_cut_to_where_it_lights);
+    RUN_TEST(test_rain_drop_runs_down_a_line_that_slants);
+    RUN_TEST(test_rain_drop_gains_speed_all_the_way);
+    RUN_TEST(test_rain_drop_is_a_ball_of_a_tenth_of_the_height_on_its_way);
+    RUN_TEST(test_rain_drops_are_born_three_times_a_second);
+    RUN_TEST(test_rain_drops_overlap_by_adding_their_colors);
+    RUN_TEST(test_searchlight_is_for_a_garland_round_a_tree);
+    RUN_TEST(test_searchlight_side_is_the_side_of_the_tree);
+    RUN_TEST(test_searchlight_spot_is_a_circle_on_the_side);
+    RUN_TEST(test_searchlight_spots_add_up_until_a_channel_is_full);
+    RUN_TEST(test_searchlight_begins_with_two_or_three_spots_at_rest);
+    RUN_TEST(test_searchlight_spot_runs_after_its_aim);
+    RUN_TEST(test_searchlight_color_goes_to_the_next_one_in_ten_seconds);
     RUN_TEST(test_paint_message_sets_the_colors_of_its_leds);
     RUN_TEST(test_paint_message_of_another_form_is_refused);
     RUN_TEST(test_backup_crc_is_that_of_zip);

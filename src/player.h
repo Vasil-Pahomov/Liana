@@ -15,13 +15,14 @@ struct PlayerState {
     int palette;
     bool on;
     int interval;           // the interval of the schedule it is now, an index into settings.schedule
-    uint16_t disabledAnims; // effects this interval excludes from random cycling
+    uint32_t disabledAnims; // effects this interval excludes from random cycling, bits 0..ANIM_COUNT-1
     uint16_t disabledPals;
     int brightness;         // brightness of the strip now, or once it is on (set by the schedule or by MQTT)
     bool ledsOk;            // false when there was not enough memory for the strip and nothing plays
     SolidParams solid;      // color and switches of the "solid color" effect, whether it plays or not
     bool mapping;           // the LED mapping mode is on (anim is ANIMATION_MAP_INDEX then)
     bool mapUsable;         // the effects have the positions of the LEDs from the stored LED map
+    bool mapTree;           // ...and by them the garland goes round a tree (EffectInfo::needsTree)
 };
 
 // Owns "what is playing": the current effect and palette, the deadline of the next automatic change,
@@ -166,10 +167,10 @@ private:
     void syncGeometry();
     const ScheduleInterval& current() const; // the settings of the interval it is now
     // bit set: the effect 1..ANIM_COUNT-1 cannot play now, see available()
-    uint16_t unavailableMask() const;
+    uint32_t unavailableMask() const;
     // The mask random cycling goes by: the effects excluded in this interval and those that cannot play now.
     // When that leaves none, NIGHT_ANIMATION_INDEX alone (cyclingMask() in cycling.h).
-    uint16_t cycleMask() const;
+    uint32_t cycleMask() const;
     // a random effect of cycleMask() other than `exclude` (-1: any); -1 when there is none
     int pickAnim(int exclude) const;
     // what plays in place of an effect that cannot: a random effect of cycleMask()

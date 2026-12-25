@@ -8,7 +8,7 @@
 // Version of the layout of the config file, its "version" key; files from before it have none and count as 0.
 // A new setting does not need a new version: a key missing in the file means the default. Raise it when what is
 // already stored changes its meaning or its key, and convert the old value in upgradeConfig() (settings.cpp).
-#define SETTINGS_VERSION 2
+#define SETTINGS_VERSION 3
 
 // Runtime settings, persisted as JSON in CONFIG_FILE_NAME on the flash file system, with a copy outside it that
 // outlives an upload of the file system image (backup.h).

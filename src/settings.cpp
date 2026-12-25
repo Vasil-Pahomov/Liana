@@ -65,10 +65,18 @@ static Schedule scheduleFromJson(JsonArrayConst rows) {
         row.start = (int16_t)timeOr(a[0], -1);
         row.on = intOr(a[1], 1) != 0;
         row.brightness = (uint8_t)constrain(intOr(a[2], DAY_BRIGHTNESS), 1, 255);
-        row.disabledAnims = (uint16_t)intOr(a[3], 0);
+        row.disabledAnims = (uint32_t)intOr(a[3], 0);
         row.disabledPals = (uint16_t)intOr(a[4], 0);
     }
     return s;
+}
+
+// Before version 3 the masks of the effects were 16 bits wide, for the effects 0..15. An interval that played
+// one of them alone goes on doing so: it gets the bits of the effects that have come since (scheduleSeal()).
+static void upgradeMasks(JsonDocument& doc) {
+    for (JsonVariant row : doc["schedule"].as<JsonArray>()) {
+        if (row.size() > 3) row[3] = scheduleSeal((uint32_t)intOr(row[3], 0) & 0xFFFF, 16);
+    }
 }
 
 // Before version 2 there were one brightness, one set of effects and palettes, and the night mode
@@ -76,7 +84,7 @@ static void upgradeNight(JsonDocument& doc) {
     int brightness = intOr(doc["brightness"], DAY_BRIGHTNESS);
     if (brightness < 0 || brightness > 255) brightness = DAY_BRIGHTNESS;
     ScheduleInterval day = {};
-    day.disabledAnims = (uint16_t)intOr(doc["disabledAnims"], 0);
+    day.disabledAnims = (uint16_t)intOr(doc["disabledAnims"], 0); // 16 bits then, see upgradeMasks()
     day.disabledPals = (uint16_t)intOr(doc["disabledPals"], 0);
 
     int nightAnim = intOr(doc["nightAnim"], NIGHT_ANIMATION_INDEX);
@@ -103,6 +111,7 @@ static void upgradeConfig(JsonDocument& doc) {
         upgradeHour(doc, "nightEndHour", "nightEnd");
     }
     if (version < 2) upgradeNight(doc);
+    if (version < 3) upgradeMasks(doc);
     // written by a newer firmware: the keys known here are read, the rest is lost with the next save
     if (version > SETTINGS_VERSION) Serial.printf(PSTR("Config is of a newer version: %d\n"), version);
 }
@@ -114,11 +123,11 @@ bool Settings::validate() {
     if (mqttPort < 0 || mqttPort > 65535) mqttPort = 0;
     // The start animation (0) is not cycled, so an interval must have another one that is in this build
     // (SUPPORT_MAP_EFFECTS). One that waits for the LED map will do: Player::cycleMask() finds a stand-in meanwhile.
-    uint16_t anims = 0;
+    uint32_t anims = 0;
     for (int id = ANIMATION_START_INDEX + 1; id < ANIM_COUNT; id++) {
-        if (findEffect(id) != nullptr) anims |= (uint16_t)(1u << id);
+        if (findEffect(id) != nullptr) anims |= (uint32_t)1 << id;
     }
-    return scheduleRepair(schedule, anims, (uint16_t)((1u << PALETTE_COUNT) - 1));
+    return scheduleRepair(schedule, anims, (uint16_t)((1u << PALETTE_COUNT) - 1), ANIM_COUNT);
 }
 
 // takes over a config file that has been parsed; on an error the settings stay as they are, only validated
