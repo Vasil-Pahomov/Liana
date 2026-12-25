@@ -9,6 +9,11 @@ void wifiLoop();
 
 bool wifiIsConnected();
 
+// Switches the power save of the WiFi station off (on = true) and back to what it was (on = false).
+// In modem sleep the radio listens only at the beacons of the access point, so a packet for the unit waits
+// up to a beacon interval, about 100 ms; the LED mapping mode sends a command for every camera frame.
+void wifiSetLowLatency(bool on);
+
 // Unique per-unit suffix: the last 3 bytes of the station MAC as 6 uppercase hex digits, e.g. "A1B2C3".
 String deviceSuffix();
 

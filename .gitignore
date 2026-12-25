@@ -6,3 +6,6 @@
 .vscode/ipch
 web
 platformio_local.ini
+# the signing key of the published builds of Liana Mapper is kept outside the repository
+*.jks
+*.keystore

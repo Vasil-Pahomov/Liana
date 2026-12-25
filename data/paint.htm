@@ -1,0 +1,105 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title data-ru="Рисование на ёлке">Painting on the tree</title>
+<style>
+html, body { margin:0; height:100%; }
+body {
+	display:flex;
+	flex-direction:column;
+	height:100vh;
+	height:100dvh;
+	background:#000;
+	color:#fff;
+	font-family:verdana, sans-serif;
+	overflow:hidden;
+	-webkit-user-select:none;
+	user-select:none;
+	-webkit-touch-callout:none;
+}
+a { color:#1fa3ec; }
+button { font:inherit; color:#fff; cursor:pointer; }
+header, #tools { flex:none; padding:.5em; }
+header { display:flex; justify-content:space-between; align-items:center; gap:.5em; }
+#view { flex:1; position:relative; min-height:0; min-width:0; }
+#scene { position:absolute; width:100%; height:100%; touch-action:none; cursor:crosshair; }
+#note {
+	position:absolute;
+	left:50%;
+	top:.5em;
+	transform:translateX(-50%);
+	box-sizing:border-box;
+	width:max-content;
+	max-width:calc(100% - 1em);
+	padding:.6em .9em;
+	border-radius:.4em;
+	background:#222;
+	border:1px solid #666;
+	text-align:center;
+	line-height:1.4;
+}
+#show { margin:.5em auto 0; display:block; }
+.btn { border:2px solid #1fa3ec; border-radius:.3em; background:none; padding:.45em .8em; }
+.btn:disabled { border-color:#444; color:#888; cursor:default; }
+#turn { display:flex; gap:.5em; max-width:32em; margin:0 auto .5em; }
+#turn .btn { flex:none; width:3.2em; padding:.6em 0; touch-action:none; }
+#turn .btn:active { background:#1fa3ec; }
+#turn svg { display:block; height:1.2em; margin:0 auto; fill:#fff; pointer-events:none; }
+/* a thumb big enough for a finger, and no filled part of the track: the middle is the front of the tree */
+#angle {
+	flex:1;
+	min-width:0;
+	height:2.6em;
+	margin:0;
+	font:inherit;
+	-webkit-appearance:none;
+	appearance:none;
+	background:linear-gradient(#555, #555) center / 100% .3em no-repeat;
+	cursor:pointer;
+}
+#angle::-webkit-slider-thumb { -webkit-appearance:none; width:1.7em; height:1.7em; border:0; border-radius:50%; background:#1fa3ec; }
+#angle::-moz-range-thumb { width:1.7em; height:1.7em; border:0; border-radius:50%; background:#1fa3ec; }
+#colors { display:grid; grid-template-columns:repeat(8, 1fr); gap:.4em; max-width:32em; margin:0 auto; }
+#colors button, #brushes button { height:2.4em; padding:0; border:2px solid #555; border-radius:.3em; }
+#colors button[aria-checked=true], #brushes button[aria-checked=true] { border-color:#fff; box-shadow:0 0 0 2px #000, 0 0 0 4px #1fa3ec; }
+#brushes { display:flex; min-width:0; gap:.5em; }
+#brushes button { width:2.8em; min-width:0; background:none; }
+#brushes svg { display:block; width:1.8em; height:1.8em; max-width:100%; margin:0 auto; fill:#fff; pointer-events:none; }
+/* black wipes the paint off: crossed out, or it would look like a gap in the palette */
+#colors .wipe { background:linear-gradient(to top right, #000 47%, #999 48%, #999 52%, #000 53%); }
+/* a phone held sideways: the tools go to the side, the tree keeps the height */
+@media (orientation:landscape) and (max-height:500px) {
+	body { display:grid; grid-template:auto 1fr / 1fr 15em; }
+	#view { grid-row:1 / 3; grid-column:1; }
+	header { grid-column:2; flex-wrap:wrap; }
+	#brushes { order:1; flex:1 0 100%; }
+	#brushes button { flex:1; }
+	#tools { grid-column:2; overflow:auto; }
+	#colors { grid-template-columns:repeat(4, 1fr); }
+}
+</style>
+<script src="lang.js?v1"></script>
+<script src="paint.js?v4"></script>
+</head>
+<body>
+	<header>
+		<a href="/" data-ru="Назад">Back</a>
+		<div id="brushes" role="radiogroup" aria-label="Brush width" data-ru-aria-label="Ширина кисти"></div>
+		<button class="btn" id="clear" type="button" disabled data-ru="Очистить">Clear</button>
+	</header>
+	<div id="view">
+		<canvas id="scene"></canvas>
+		<div id="note"><span id="noteText" data-ru="Соединение...">Connecting...</span><button class="btn" id="show" type="button" style="display:none" data-ru="Показать рисунок на ёлке">Show the picture on the tree</button></div>
+	</div>
+	<div id="tools">
+		<div id="turn">
+			<button class="btn" id="left" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M8 0v10L1 5z"/></svg></button>
+			<input id="angle" type="range" min="-180" max="180" step="1" value="0" autocomplete="off" aria-label="Turn of the tree, degrees" data-ru-aria-label="Поворот ёлки, градусы">
+			<button class="btn" id="right" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 0v10l7-5z"/></svg></button>
+		</div>
+		<div id="colors" role="radiogroup" aria-label="Brush color" data-ru-aria-label="Цвет кисти"></div>
+	</div>
+</body>
+</html>

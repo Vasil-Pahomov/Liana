@@ -1,6 +1,7 @@
 
 #include "ota.h"
 #include "anim.h"
+#include "backup.h"
 #include "player.h"
 #include "liana_wifi.h"
 
@@ -23,6 +24,7 @@ void otaSetUp(){
     //ArduinoOTA.begin() restarts mDNS under this name (default "esp8266-xxxxxx"/"esp32-xxxx"), keep ours
     ArduinoOTA.setHostname(deviceHostName().c_str());
     ArduinoOTA.onStart([]() {
+        if (ArduinoOTA.getCommand() != U_FLASH) backupFreeze(); //the image of the file system is coming
         otaShowProgressBar();
         Serial.println("OTA-Start");
     });

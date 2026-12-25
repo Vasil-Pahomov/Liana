@@ -1,10 +1,10 @@
 // Liana web UI. The effect and palette lists are built from GET /api/catalog,
 // the live state comes from the WebSocket on port 81 (JSON messages, see src/websocket.cpp).
-// Two effects are interactive and have buttons of their own below the lists: "magic" follows the
-// orientation of the device, "solid color" shows a color wheel and two switches while it plays.
+// Three effects are interactive and have buttons of their own below the lists: "paint" opens a page of its own
+// (paint.htm), "magic" follows the orientation of the device, "solid color" shows a color wheel and two switches.
 
 const ESP_WS = "ws://" + location.hostname + ":81/";
-const LONG_PRESS_MS = 1000;   // long press on an effect/palette excludes it from random cycling
+const LONG_PRESS_MS = 1000;   // long press on an effect/palette excludes it from random cycling in the interval of the schedule it is now
 const POINT_INTERVAL_MS = 50; // throttle of orientation messages for the "magic" effect
 const MAGIC_KIND = "magic";
 const SOLID_KIND = "solid";
@@ -14,18 +14,24 @@ const SOLID_WHITE_ZONE = 0.07;  // part of the wheel radius around the center th
 const SAVE_MESSAGE_MS = 5000;     // how long a success message stays
 const RESTART_MESSAGE_MS = 30000; // the restart message goes away by itself if the reconnect is not seen
 const OK_COLOR = '#4c4';
-const NOMEM_TEXT = 'Лента не работает: не хватает памяти на столько светодиодов, уменьшите их число на странице «Лента»';
+const NOMEM_TEXT = tr('The strip does not work: there is not enough memory for so many LEDs, reduce their number on the “Strip” page',
+	'Лента не работает: не хватает памяти на столько светодиодов, уменьшите их число на странице «Лента»');
 
 // outcome of a settings form: the firmware redirects here with ?saved=<outcome> (see src/web.cpp)
 const SAVE_MESSAGES = {
-	ok: {text: 'Настройки сохранены и применены', color: OK_COLOR, hideMs: SAVE_MESSAGE_MS},
-	unsaved: {text: 'Настройки применены, но не записаны во флеш: после перезагрузки вернутся прежние', color: 'red'},
-	restart: {text: 'Настройки сохранены. Для новых параметров ленты не хватило памяти, модуль перезагружается...',
+	ok: {text: tr('The settings are saved and applied', 'Настройки сохранены и применены'), color: OK_COLOR, hideMs: SAVE_MESSAGE_MS},
+	unsaved: {text: tr('The settings are applied but not written to the flash: the old ones will be back after a restart',
+		'Настройки применены, но не записаны во флеш: после перезагрузки вернутся прежние'), color: 'red'},
+	restart: {text: tr('The settings are saved. There was not enough memory for the new strip parameters, the unit is restarting...',
+		'Настройки сохранены. Для новых параметров ленты не хватило памяти, модуль перезагружается...'),
 		color: 'orange', restart: true},
-	restartold: {text: 'Для новых параметров ленты не хватило памяти, а записать настройки во флеш не удалось: ' +
-		'модуль перезагружается с прежними...', color: 'red', restart: true},
+	restartold: {text: tr('There was not enough memory for the new strip parameters, and the settings could not be written ' +
+		'to the flash: the unit is restarting with the old ones...',
+		'Для новых параметров ленты не хватило памяти, а записать настройки во флеш не удалось: ' +
+		'модуль перезагружается с прежними...'), color: 'red', restart: true},
 	nomem: {text: NOMEM_TEXT, color: 'red'},
-	nomemunsaved: {text: NOMEM_TEXT + '. Настройки не записаны во флеш: после перезагрузки вернутся прежние', color: 'red'}
+	nomemunsaved: {text: NOMEM_TEXT + tr('. The settings are not written to the flash: the old ones will be back after a restart',
+		'. Настройки не записаны во флеш: после перезагрузки вернутся прежние'), color: 'red'}
 };
 
 let msgKey = null;            // what #savemsg shows now
@@ -35,6 +41,7 @@ let restartSeen = false;      // ...and the connection has dropped since
 
 let wsconn = null;
 let catalog = null;
+let lastState = null;         // the latest state message of the firmware
 let bAng = 0, gAng = 0;       // device orientation mapped to 0..255 (position, color)
 let preAcc = 0;
 let lastPointMs = 0;
@@ -97,28 +104,20 @@ function renderCatalog(cat) {
 	const anims = byId('anims');
 	const pals = byId('pals');
 	const magic = byId('magicc');
-	const solid = byId('solidc');
-	anims.innerHTML = '';
+	// where the button of an effect goes, by its kind; a kind that is not here gets no button
+	const boxes = {regular: anims, paint: byId('paintc'), magic: magic, solid: byId('solidc')};
+	for (const kind in boxes) boxes[kind].innerHTML = '';
 	pals.innerHTML = '';
-	magic.innerHTML = '';
-	solid.innerHTML = '';
 	solidId = null;
 
 	for (const e of cat.effects) {
-		if (e.kind === 'regular') {
-			const span = document.createElement('span');
-			span.textContent = e.title;
-			addChoice(anims, 'a', e.id, span, e.cyclable ? 'anim' : null);
-		} else if (e.kind === MAGIC_KIND) {
-			const span = document.createElement('span');
-			span.textContent = e.title.toUpperCase();
-			addChoice(magic, 'a', e.id, span, null);
-		} else if (e.kind === SOLID_KIND) {
-			const span = document.createElement('span');
-			span.textContent = e.title.toUpperCase();
-			addChoice(solid, 'a', e.id, span, null);
-			solidId = e.id;
-		}
+		const box = boxes[e.kind];
+		if (!box) continue;
+		const span = document.createElement('span');
+		span.textContent = box === anims ? e.title : e.title.toUpperCase();
+		const input = addChoice(box, 'a', e.id, span, e.cyclable ? 'anim' : null);
+		if (e.kind === SOLID_KIND) solidId = e.id;
+		if (e.kind === 'paint') input.addEventListener('click', function() { location.href = 'paint.htm'; });
 	}
 	// the magic effect needs the device orientation sensors
 	magic.style.display = (window.DeviceOrientationEvent && magic.children.length > 0) ? '' : 'none';
@@ -133,6 +132,14 @@ function renderCatalog(cat) {
 
 // --- state from the firmware ---
 
+// the interval of the schedule it is now: what is excluded below is excluded in it only
+function showInterval(s) {
+	const box = byId('ivl');
+	const cut = typeof s.from === 'number'; // not when the interval is the whole day
+	box.style.display = cut ? '' : 'none';
+	if (cut) box.firstChild.textContent = tr('Interval ', 'Интервал ') + clock(s.from) + ' – ' + clock(s.to);
+}
+
 function applyState(s) {
 	byId('onBox').checked = s.on;
 	byId('mainControls').style.display = s.on ? '' : 'none';
@@ -143,10 +150,40 @@ function applyState(s) {
 	const palctl = byId('p' + s.pal);
 	if (palctl) palctl.checked = true;
 
+	lastState = s;
+	showInterval(s);
+
+	// An effect that draws by the positions of the LEDs cannot be selected without the map of the mapper app.
+	// Its button is grey like that of an effect excluded from cycling, so the hint names it.
+	// Some of them are for a garland that goes round a tree, and the map tells whether it does.
+	const noMapTitles = [], noTreeTitles = [];
 	for (const e of catalog.effects) {
 		const ctl = byId('a' + e.id);
-		if (ctl && e.cyclable) ctl.disabled = ((s.disabledAnims >> e.id) & 1) === 1;
+		if (!ctl) continue;
+		const noMap = e.needsMap === true && !s.mapUsable;
+		const noTree = !noMap && e.needsTree === true && !s.mapTree;
+		if (noMap) noMapTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
+		if (noTree) noTreeTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
+		if (e.cyclable || e.needsMap) {
+			ctl.disabled = noMap || noTree || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
+		}
 	}
+	const hint = byId('nomapmsg');
+	const hints = [];
+	const titles = noMapTitles.join(', ');
+	const one = noMapTitles.length === 1;
+	if (titles !== '') hints.push(tr(
+		(one ? 'The effect ' + titles + ' needs' : 'The effects ' + titles + ' need') +
+		' the 3D map of the garland, which the Liana Mapper app makes.',
+		(one ? 'Эффекту ' : 'Эффектам ') + titles + ' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.'));
+	const trees = noTreeTitles.join(', ');
+	if (trees !== '') hints.push(tr(
+		(noTreeTitles.length === 1 ? 'The effect ' + trees + ' plays' : 'The effects ' + trees + ' play') +
+		' only on a garland wound round a tree, and by its 3D map this one is not.',
+		(noTreeTitles.length === 1 ? 'Эффект ' + trees + ' играет' : 'Эффекты ' + trees + ' играют') +
+		' только на гирлянде, намотанной на ёлку, а по 3D-карте эта гирлянда не такая.'));
+	hint.textContent = hints.join(' ');
+	hint.style.display = hints.length > 0 ? '' : 'none';
 	for (const p of catalog.palettes) {
 		const ctl = byId('p' + p.id);
 		if (ctl) ctl.disabled = ((s.disabledPals >> p.id) & 1) === 1;
@@ -154,6 +191,9 @@ function applyState(s) {
 	updateSensors(s.on ? s.anim : null);
 	showSolid(s.on && s.anim === solidId);
 	if (s.solid) applySolidState(s.solid); // missing in older firmware
+	// the LED mapper app is filming the strip (anim is 103 then, which has no button); a banner of its own,
+	// #savemsg belongs to the messages below
+	byId('mapmsg').style.display = s.mapping ? '' : 'none';
 	showLedsState(s);
 }
 
@@ -183,11 +223,13 @@ function onStartLP(e) {
 	const label = e.currentTarget;
 	const kind = label.dataset.kind;
 	const index = Number(label.dataset.index);
-	const input = byId((kind === 'anim' ? 'a' : 'p') + index);
 	onStopLP();
 	presstimer = setTimeout(function() {
 		presstimer = null;
-		send({cmd: 'enable', kind: kind, index: index, enabled: input.disabled});
+		if (lastState === null) return;
+		// by the mask rather than by the look of the button: an effect without the LED map is grey as well
+		const mask = kind === 'anim' ? lastState.disabledAnims : lastState.disabledPals;
+		send({cmd: 'enable', kind: kind, index: index, enabled: ((mask >> index) & 1) === 1});
 	}, LONG_PRESS_MS);
 }
 
@@ -415,7 +457,7 @@ function keepAlive() {
 
 function connectws() {
 	wsconn = new WebSocket(ESP_WS, ['arduino']);
-	byId('dscon').innerText = 'Соединение...';
+	byId('dscon').innerText = tr('Connecting...', 'Соединение...');
 	wsconn.onopen = function () {
 		send({cmd: 'info'});
 		byId('dscon').style.display = 'none';
@@ -441,13 +483,13 @@ function connectws() {
 		if (restartExpected) restartSeen = true;
 		byId('dscon').style.display = '';
 		byId('allc').style.display = 'none';
-		byId('dscon').innerText = 'Нет соединения, повтор...';
+		byId('dscon').innerText = tr('No connection, retrying...', 'Нет соединения, повтор...');
 		window.setTimeout(connectws, 1000);
 	};
 }
 
 function loadCatalog() {
-	fetch('/api/catalog', {cache: 'no-cache'})
+	fetch('/api/catalog?lang=' + LANG, {cache: 'no-cache'})
 		.then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
 		.then(function(cat) {
 			catalog = cat;
@@ -458,7 +500,7 @@ function loadCatalog() {
 		.catch(function(err) {
 			// the announced restart came before the page got connected
 			if (restartExpected) restartSeen = true;
-			byId('dscon').innerText = 'Нет связи с модулем, повтор...';
+			byId('dscon').innerText = tr('The unit does not answer, retrying...', 'Нет связи с модулем, повтор...');
 			console.log('Catalog error: ' + err);
 			window.setTimeout(loadCatalog, 2000);
 		});
@@ -518,7 +560,7 @@ function showLedsState(s) {
 function onReconnected() {
 	if (restartExpected && restartSeen) {
 		restartExpected = false;
-		showMessage('restarted', 'Модуль перезагружен', OK_COLOR, SAVE_MESSAGE_MS);
+		showMessage('restarted', tr('The unit has restarted', 'Модуль перезагружен'), OK_COLOR, SAVE_MESSAGE_MS);
 	}
 }
 

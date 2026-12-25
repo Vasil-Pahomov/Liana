@@ -1,9 +1,11 @@
+#include "config.h"
 #if defined(ESP8266)
 #include <ESP8266WebServer.h>
-ESP8266WebServer webServer(80);
+ESP8266WebServer webServer(HTTP_PORT);
 #elif defined(ESP32)
 #include <WebServer.h>
-WebServer webServer(80);
+#include <lwip/sockets.h>
+WebServer webServer(HTTP_PORT);
 #else
 #error "Unsupported board class"
 #endif
@@ -11,15 +13,16 @@ WebServer webServer(80);
 #include <ArduinoJson.h>
 #include "fs_compat.h"
 #include "web.h"
-#include "config.h"
 #include "settings.h"
+#include "backup.h"
 #include "ota.h"
 #include "api.h"
-#include "time_of_day.h"
 #include "player.h"
+#include "anim.h"
 #include "mqtt.h"
 #include "restart_later.h"
 #include "websocket.h"
+#include "ledmap.h"
 
 extern Timezone tz;
 
@@ -114,6 +117,9 @@ bool webFileRead(String path) {
   //the config file holds the MQTT password, never serve it: neither its temporary copy (see Settings::save)
   //nor a path the file system resolves to it ("//config.json", "/./config.json")
   if (path.indexOf(CONFIG_FILE_NAME + 1) >= 0) return false;
+  //the LED map goes out through GET /api/ledmap only, which never lets it be cached (this handler allows
+  //2 days); an upload that is being received is nobody's business
+  if (path.indexOf(LEDMAP_FILE_NAME + 1) >= 0 || path.indexOf(LEDMAP_TMP_FILE_NAME + 1) >= 0) return false;
 
   bool useTemplate = path.endsWith(".htm") || path.endsWith(".html");
   String contentType = contentTypeFor(path);
@@ -124,6 +130,10 @@ bool webFileRead(String path) {
     String minPath = path.substring(0, lastPeriod) + ".min" + path.substring(lastPeriod);
     if (LIANA_FS.exists(minPath)) path = minPath;
   }
+
+  //the scripts and the styles are compressed in the image for a small file system (tools/fs_small.py);
+  //streamFile() tells the browser so when it sees the ".gz" of the name
+  if (!useTemplate && LIANA_FS.exists(path + ".gz")) path += ".gz";
 
   if (!LIANA_FS.exists(path)) {
     Serial.printf("Not found: '%s'\n", path.c_str());
@@ -166,38 +176,42 @@ static int argInt(const char* name, int current) {
   return value.length() > 0 ? value.toInt() : current;
 }
 
-//time of day form field "HH:MM"; a missing or unparsable field keeps the current value
-static int argTime(const char* name, int current) {
-  int t = parseTimeOfDay(webServer.arg(name).c_str());
-  return t >= 0 ? t : current;
-}
-
 static void sendJson(void (*fill)(JsonObject)) {
   JsonDocument doc;
   fill(doc.to<JsonObject>());
   String out;
+  // Short of memory the document drops what does not fit, and the String stops growing: the page would get
+  // a JSON that is valid but incomplete, or one cut in the middle. An error instead (the main page asks
+  // again, the schedule page offers to). The size is that of the String itself:
+  // serializeJson() counts what its writer reports, and the writer of a String reports a character it
+  // could not add as written when the character came in a run (a number, true, false, null); its last
+  // flush, in its destructor, comes after the count.
+  size_t need = measureJson(doc);
   serializeJson(doc, out);
+  if (doc.overflowed() || out.length() != need) {
+    webServer.send(503, "text/plain", "no memory");
+    return;
+  }
   webServer.sendHeader("Cache-Control", "no-cache");
   webServer.send(200, "application/json", out);
 }
 
 void webOnOTA(){
   otaBegin();
-  webServer.send(200, "text/html", "OTA is beginning <a href='/'>Home</a>");
+  //the texts are translated by lang.js, as in the pages of data/
+  webServer.send(200, "text/html", String(F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+    "<link rel='stylesheet' href='/s.css?v8'><script src='/lang.js?v1'></script></head><body>"
+    "<p data-ru='Модуль ждёт новую прошивку'>The unit is waiting for the new firmware</p>"
+    "<a href='/' data-ru='Домой'>Home</a></body></html>")));
 }
 
 //the setup page: saved to the flash and applied to the running strip, no restart needed
 void webOnSetup() {
   Settings before = settings;
   settings.leds = argInt("leds", settings.leds);
-  settings.brightness = argInt("brightness", settings.brightness);
   settings.neofeature = argInt("neofeature", settings.neofeature);
   settings.cycleSeconds = argInt("cycleSeconds", settings.cycleSeconds);
-  settings.nightEnabled = webServer.hasArg("nightEnabled"); //an unchecked checkbox is not sent at all
-  settings.nightStart = argTime("nightStart", settings.nightStart);
-  settings.nightEnd = argTime("nightEnd", settings.nightEnd);
-  settings.nightAnim = argInt("nightAnim", settings.nightAnim);
-  settings.nightBrightness = argInt("nightBrightness", settings.nightBrightness);
   settings.validate();
 
   bool saved = settings.save();
@@ -215,9 +229,9 @@ void webOnSetup() {
   //applySettings() has notified before the restart was (un)scheduled; "restarting" in the state tells
   //the other open pages that the stopped strip is not a lack of memory to report
   wsNotify(-1);
-  Serial.printf("Setup %s: leds=%d, brightness=%d, neofeature=%d, cycle=%ds, night=%d, applied=%d\n",
-    saved ? "saved" : "NOT saved", settings.leds, settings.brightness, settings.neofeature,
-    settings.cycleSeconds, settings.nightEnabled, (int)applied);
+  Serial.printf("Setup %s: leds=%d, neofeature=%d, cycle=%ds, applied=%d\n",
+    saved ? "saved" : "NOT saved", settings.leds, settings.neofeature,
+    settings.cycleSeconds, (int)applied);
   const char* outcome;
   switch (applied) {
     case Player::NEEDS_RESTART: outcome = saved ? "restart" : "restartold"; break;
@@ -245,7 +259,144 @@ void webOnMqttSettings() {
   redirectHomeAfterSave(saved ? "ok" : "unsaved");
 }
 
-//diagnostics: local time as the night mode sees it
+// --- the map of the LED mapper: GET / POST / DELETE /api/ledmap (docs/mapping.md 2.2) ---
+
+static void sendApiError(int code, const char* error) {
+  char body[32];
+  snprintf_P(body, sizeof(body), PSTR("{\"error\":\"%s\"}"), error);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(code, "application/json", body);
+}
+
+//the schedule page: the whole schedule as GET /api/schedule gives it, saved and applied at once
+static void webOnSchedulePost() {
+  JsonDocument doc;
+  Settings before = settings;
+  //the servers of both cores keep a body that is not a form under this name
+  if (deserializeJson(doc, webServer.arg("plain")) || !scheduleFromJson(doc, settings.schedule) || !settings.validate()) {
+    settings = before;
+    sendApiError(400, "format");
+    return;
+  }
+  bool saved = settings.save();
+  player.applySchedule(before.schedule);
+  Serial.printf(PSTR("Schedule %s: %d intervals\n"), saved ? "saved" : "NOT saved", settings.schedule.count);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json", saved ? "{\"ok\":true}" : "{\"ok\":true,\"unsaved\":true}");
+}
+
+static void webOnLedmapGet() {
+  File file = ledmapStoredCount() > 0 ? LIANA_FS.open(LEDMAP_FILE_NAME, "r") : File();
+  if (!file) {
+    sendApiError(404, "nomap");
+    return;
+  }
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.streamFile(file, "application/octet-stream");
+  file.close();
+}
+
+static void webOnLedmapDelete() {
+  ledmapRemove();
+  backupUpdate(); //or the map would come back with the next upload of the file system image
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+//who is sending the map that is being received: tells the upload of this request from one whose request
+//never got to webOnLedmapPost() (the ESP32 server gives up on a form with too many fields after the file)
+static IPAddress mapUploadIp;
+static uint16_t mapUploadPort = 0;
+
+//A phone that leaves WiFi in the middle of an upload sends no FIN, and the server reads the file part in a
+//loop that only ends when the client is no longer connected: without this, loop() would never return and
+//the unit would hang until its power is cycled. With keep-alive probes the connection is dropped about
+//9 s after the last byte (5 s idle, then 2 probes 2 s apart) and the upload is aborted.
+static void keepUploadClientAlive() {
+#if defined(ESP8266)
+  webServer.client().keepAlive(5, 2, 2);
+#else
+  WiFiClient client = webServer.client(); //a copy that shares the socket
+  int on = 1, idle = 5, interval = 2, count = 2;
+  client.setSocketOption(SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+  client.setOption(TCP_KEEPIDLE, &idle);
+  client.setOption(TCP_KEEPINTVL, &interval);
+  client.setOption(TCP_KEEPCNT, &count);
+#endif
+}
+
+//Called by the web server for every piece of the file of POST /api/ledmap, while it reads the request.
+//All the file work is here, because for an upload that breaks off (UPLOAD_FILE_ABORTED) the server calls
+//nothing else: webOnLedmapPost() does not run and no response is sent.
+static void webOnLedmapUpload() {
+#if defined(ESP32)
+  //The ESP32 server also calls this for a body that is not multipart at all ("raw" mode: any POST to a URL
+  //that has an upload handler), and webServer.upload() refers to nothing then: `curl -d x` would crash the
+  //unit. The same test as the server makes to choose the mode.
+  if (!webServer.header("Content-Type").startsWith("multipart/")) return;
+#endif
+  HTTPUpload& up = webServer.upload();
+  switch (up.status) {
+    case UPLOAD_FILE_START:
+      mapUploadIp = webServer.client().remoteIP();
+      mapUploadPort = webServer.client().remotePort();
+      keepUploadClientAlive();
+      ledmapUploadBegin(up.name == "map");
+      break;
+    case UPLOAD_FILE_WRITE:
+      //The server (of both cores) knows two headers of a part, Content-Disposition and Content-Type, and
+      //takes the line after them for the empty one that ends the headers: a third header of the part (the
+      //Content-Length of OkHttp's MultipartBody) would put the real empty line in front of the file, which
+      //then fails the header check. docs/mapping.md 2.2 asks the clients for those two headers only.
+      ledmapUploadWrite(up.buf, up.currentSize);
+      break;
+    case UPLOAD_FILE_END:
+      ledmapUploadEnd();
+      break;
+    case UPLOAD_FILE_ABORTED:
+      ledmapUploadAbort();
+      break;
+  }
+}
+
+//runs after the whole request has been read; the file, if the request had one, is on the flash by now
+static void webOnLedmapPost() {
+  bool mine = mapUploadPort != 0 && mapUploadPort == webServer.client().remotePort()
+    && mapUploadIp == webServer.client().remoteIP();
+  mapUploadPort = 0;
+  if (!mine) ledmapUploadAbort(); //left by an earlier request; this one had no file part
+  int count = 0;
+  const char* error = ledmapUploadFinish(count);
+  if (error != nullptr) {
+    Serial.printf(PSTR("LED map upload failed: %s\n"), error);
+    sendApiError(strcmp(error, "size") == 0 ? 413 : strcmp(error, "space") == 0 ? 507 : 400, error);
+    return;
+  }
+  Serial.printf(PSTR("LED map stored: %d LEDs\n"), count);
+  backupUpdate();
+  char body[40];
+  snprintf_P(body, sizeof(body), PSTR("{\"ok\":true,\"count\":%d}"), count);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json", body);
+}
+
+#if SUPPORT_MAP_EFFECTS
+//The picture of the "paint" effect for the painting page (docs/mapping.md 9.5): 3 bytes (r, g, b) for every LED
+//of the strip; 204 when nothing has been painted yet. It is written over WebSocket, see src/websocket.cpp
+static void webOnPaintGet() {
+  static_assert(sizeof(Color) == 3, "the picture is sent as it lies in memory");
+  const Color* picture = anim.painted();
+  webServer.sendHeader("Cache-Control", "no-store");
+  if (picture == nullptr) {
+    webServer.send(204);
+    return;
+  }
+  //send_P() takes a pointer and a length on both cores, and reads RAM as well as flash
+  webServer.send_P(200, "application/octet-stream", (PGM_P)picture, (size_t)anim.leds() * sizeof(Color));
+}
+#endif
+
+//diagnostics: local time as the schedule sees it
 void webOnCurrentTime() {
   String resp = tz.dateTime();
   resp += (timeStatus() == timeSet) ? F(" (time synced)") : F(" (time NOT synced)");
@@ -267,7 +418,24 @@ void webSetup() {
   webServer.on("/ota", HTTP_POST, webOnOTA);
   webServer.on("/time", HTTP_GET, webOnCurrentTime);
   webServer.on("/api/state", HTTP_GET, []() { sendJson(stateToJson); });
-  webServer.on("/api/catalog", HTTP_GET, []() { sendJson(catalogToJson); });
+  //the pages ask for the titles in their language, ?lang=en or ?lang=ru; Russian for a client that does not
+  webServer.on("/api/catalog", HTTP_GET, []() {
+    sendJson([](JsonObject obj) { catalogToJson(obj, webServer.arg("lang") == "en"); });
+  });
+  webServer.on("/api/schedule", HTTP_GET, []() { sendJson(scheduleToJson); });
+  webServer.on("/api/schedule", HTTP_POST, webOnSchedulePost);
+  webServer.on("/api/info", HTTP_GET, []() { sendJson(infoToJson); });
+  webServer.on("/api/ledmap", HTTP_GET, webOnLedmapGet);
+  webServer.on("/api/ledmap", HTTP_POST, webOnLedmapPost, webOnLedmapUpload);
+  webServer.on("/api/ledmap", HTTP_DELETE, webOnLedmapDelete);
+#if SUPPORT_MAP_EFFECTS
+  webServer.on("/api/paint", HTTP_GET, webOnPaintGet);
+#endif
+#if defined(ESP32)
+  //webOnLedmapUpload() needs it; the server keeps only the headers it is asked for
+  static const char* collected[] = { "Content-Type" };
+  webServer.collectHeaders(collected, 1);
+#endif
 
   webServer.begin();
   Serial.println("WebServer setuped");

@@ -3,7 +3,7 @@
 
 // Compile-time configuration. Every value guarded by #ifndef can be overridden with a build flag,
 // e.g. build_flags = -DSUPPORT_BUTTON=1 -DBUTTON_ON_OFF_PIN=5 in platformio_local.ini.
-// Runtime settings (number of LEDs, brightness, cycling interval, MQTT, night mode) live in settings.h / config.json.
+// Runtime settings (number of LEDs, cycling interval, MQTT, daily schedule) live in settings.h / config.json.
 
 #define CONFIG_FILE_NAME "/config.json"
 #define CONFIG_TMP_FILE_NAME CONFIG_FILE_NAME ".tmp" // written first, then renamed over CONFIG_FILE_NAME
@@ -35,7 +35,19 @@
 // --------------
 // Animation config
 // --------------
-#define ANIM_COUNT 10 // number of regular animations (indices 0..ANIM_COUNT-1); 0 is the start animation, 1..ANIM_COUNT-1 are cycled randomly
+// Number of regular animations (indices 0..ANIM_COUNT-1); 0 is the start animation, 1..ANIM_COUNT-1 are cycled
+// randomly. Not every index has an effect (see SUPPORT_MAP_EFFECTS), and not every effect can play at every
+// moment (EffectInfo::needsMap, needsTree): Player::available() tells. At most 31: the masks of the effects
+// excluded from cycling are 32 bits wide, and the API takes one as an int.
+#define ANIM_COUNT 17
+// The effects that draw by the positions of the LEDs from the stored LED map (docs/mapping.md, section 9):
+// regular effects 10..16, the map test, ANIMATION_MAPTEST_INDEX, and painting on the 3D model,
+// ANIMATION_PAINT_INDEX, with its commands and GET /api/paint. 0 leaves them out of the firmware; their
+// ids stay reserved and are unknown to such a unit. Tested by its value, unlike the SUPPORT_* flags above.
+// It is 0 for esp01s, whose file system has no room for a LED map: set in platformio.ini, [env:esp01s].
+#ifndef SUPPORT_MAP_EFFECTS
+#define SUPPORT_MAP_EFFECTS 1
+#endif
 // how long an effect/palette plays before random cycling changes it; runtime value is cycleSeconds in config.json
 #define CYCLE_SECONDS 30
 #define CYCLE_SECONDS_MIN 5
@@ -51,6 +63,21 @@
 #define ANIMATION_MAGIC_INDEX 100
 #define ANIMATION_OTA_INDEX 101
 #define ANIMATION_SOLID_INDEX 102
+#define ANIMATION_MAP_INDEX 103 // LED mapping mode: the effect is a stub, see below
+#define ANIMATION_MAPTEST_INDEX 104 // shows the stored LED map on the garland, see src/anim_maptest.cpp; SUPPORT_MAP_EFFECTS
+#define ANIMATION_PAINT_INDEX 105 // the picture painted on the 3D model (data/paint.htm), see src/anim_paint.cpp; SUPPORT_MAP_EFFECTS
+
+// LED mapping mode (docs/mapping.md): the companion app shows binary patterns on the strip through the unit and
+// films them to find the position of every LED. It is entered and driven over WebSocket ({"cmd":"map"}),
+// never selected like an effect; while it is on, the engine draws nothing.
+// The mode ends by itself when its owner has sent no valid command for this long, ms: the app may crash or
+// walk out of WiFi range with the strip showing a pattern
+#define MAP_TIMEOUT_MS 15000
+// the map of LED positions the app stores in the unit (GET/POST/DELETE /api/ledmap)...
+#define LEDMAP_FILE_NAME "/ledmap.bin"
+// ...and the upload that is being received, renamed over the map once it is complete and valid
+#define LEDMAP_TMP_FILE_NAME "/ledmap.tmp"
+#define MAP_API_VERSION 1 // "api" of GET /api/info and of the mDNS service
 
 // "solid color" effect: the color and the two switches come from the web page (see EffectSolid)
 #define SOLID_DEFAULT_COLOR 0xFF9020 // the color until the user picks one
@@ -59,6 +86,9 @@
 // over the color wheel sends 10 colors a second, and a state broadcast for each of them would fill the TCP send
 // buffer of a client that has silently gone (it takes about 5 states) in half a second and then block loop()
 #define SOLID_NOTIFY_MS 300
+
+#define HTTP_PORT 80
+#define WS_PORT 81 // the web page (data/main.js) connects to this port; the mapper app reads it from /api/info
 
 // While a web page is open it repeats {"cmd":"info"} every 5 s, and each one postpones automatic cycling.
 // The hold is never shorter than this, otherwise a short cycling interval would expire between two of them.
@@ -113,20 +143,24 @@
 #endif
 
 // --------------
-// Time and night mode config
+// Time and schedule config
 // --------------
 // POSIX timezone rule; applied without network access (this one is Europe/Warsaw)
 #ifndef TIMEZONE_POSIX
 #define TIMEZONE_POSIX "CET-1CEST,M3.5.0,M10.5.0/3"
 #endif
-// defaults for night mode; runtime values live in config.json
-// (nightEnabled, nightStart, nightEnd, nightAnim, nightBrightness)
+// The default schedule: a day with every effect and a night with one; the schedule of the unit lives in config.json.
+// With -DNIGHT_MODE_ENABLED=0 the default is one interval, the whole day.
 #ifndef NIGHT_MODE_ENABLED
 #define NIGHT_MODE_ENABLED 1
 #endif
+#define DAY_BRIGHTNESS 100
 #define NIGHT_START_MINUTE (21 * 60) // local time, minutes since midnight (21:00)
 #define NIGHT_END_MINUTE (6 * 60)    // 06:00
-#define NIGHT_ANIMATION_INDEX 5 // stars
+// The default night effect, stars. It is also what the player falls back on when nothing else can play: when
+// every effect the user has left in an interval of the schedule waits for the LED map (Player::cycleMask()). So it
+// must be an effect of every build that needs no LED map. The docs name it by its title, «Звёзды» ("Stars").
+#define NIGHT_ANIMATION_INDEX 5
 #define NIGHT_BRIGHTNESS 50
 
 #endif

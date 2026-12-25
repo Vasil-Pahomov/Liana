@@ -45,11 +45,4 @@ inline void formatTimeOfDay(int minutes, char* buf) {
     buf[5] = '\0';
 }
 
-// True when `minute` falls into the daily window [from, to). The window may cross midnight (from > to);
-// an empty window (from == to) never matches.
-inline bool isInDailyWindow(int minute, int from, int to) {
-    if (from == to) return false;
-    return (from < to) ? (minute >= from && minute < to) : (minute >= from || minute < to);
-}
-
 #endif

@@ -5,6 +5,7 @@
 #include "color.h"
 #include "palette.h"
 #include "config.h"
+#include "led_geometry.h"
 
 // Working buffers of one engine slot. An effect renders into them; two slots exist so that
 // the outgoing and the incoming effect can run at the same time during a crossfade.
@@ -14,7 +15,12 @@ struct EffectContext {
     int* seq = nullptr;               // scratch ints, one per LED
     int ledsNum = 0;
     Palette* palette = nullptr;
-    const byte* heightTable = nullptr; // 0..255 "height" of each LED on a conic tree; shared, read-only
+    // Where the LEDs are: the stored LED map, or the guess of a conic tree without one (then only height()
+    // tells anything). Shared, read-only, one position per LED of the strip. The positions may change under
+    // a running effect when the map is replaced or removed. An effect that needs the map (EffectInfo::needsMap)
+    // never sees that: it is dropped first, so what it has computed from the positions in setUp() holds for
+    // every run(). Any other effect must read them anew in every frame.
+    const LedGeometry* geo = nullptr;
 };
 
 // "Breathing" brightness modulation (BrA) used by several effects
@@ -39,8 +45,6 @@ public:
 
     // binds the effect to the slot buffers; called once before setUp()
     void attach(const EffectContext& ctx);
-    // the palette may be swapped while running (unless EffectInfo::restartOnPaletteChange)
-    void setPalette(Palette* p) { palette = p; }
 
     virtual void setUp() = 0;
     virtual void run() = 0;
@@ -51,7 +55,7 @@ protected:
     int* seq = nullptr;
     int ledsNum = 0;
     Palette* palette = nullptr;
-    const byte* heightTransTable = nullptr;
+    const LedGeometry* geo = nullptr; // see EffectContext::geo
     const Color sparkleColor = Color(0xFFFFFF);
 };
 
@@ -103,27 +107,54 @@ private:
     Color shown();         // the color of this frame
 };
 
+// The picture painted on the 3D model of the garland on the web page, one color per LED. The picture is kept by
+// Anim rather than by the effect, so that it survives the effect; see Anim::paint().
+class EffectPaint : public Effect {
+public:
+    void setUp() override;
+    void run() override;
+    // nullptr: nothing has been painted yet, the garland is dark
+    void setPicture(const Color* p) { picture = p; }
+private:
+    const Color* picture = nullptr;
+};
+
 typedef Effect* (*EffectFactory)();
 
 struct EffectInfo {
     uint8_t id;                  // index used by the UI, WebSocket, MQTT and the config masks
     const char* name;            // short technical name
-    const char* title;           // label shown in the UI
+    const char* title;           // label shown in the UI, in Russian...
+    const char* titleEn;         // ...and in English
     EffectFactory create;
-    bool restartOnPaletteChange; // true: a palette change restarts the effect (with a crossfade)
+    // true: the effect draws by the positions of the LEDs and can be selected only while the engine has them
+    // from a stored LED map (Player::available()), so setUp() and run() always see geo->mapped. Even then the
+    // garland may have no width, depth or height (xMin == xMax, yMin == yMax, zMax == 0: all the LEDs on one
+    // line or at one height), so an effect must not divide by an extent of the box without checking it.
+    // A regular effect (1..ANIM_COUNT-1) may need the map as well: the player never picks by itself what
+    // cannot play (random cycling, see Player::available()). The web page shows an effect
+    // excluded from cycling and one without a map alike, and tells below the list which ones wait for the map.
+    bool needsMap;
+    // true, with needsMap: the effect is for a garland that goes round a tree, and can be selected only while
+    // the stored LED map is of such a one (Anim::tree()). The web page tells so below the list.
+    bool needsTree;
 };
 
-// The registry. Regular effects have ids 0..ANIM_COUNT-1, special ones use ANIMATION_*_INDEX.
+// The registry. Regular effects have ids 0..ANIM_COUNT-1, special ones use ANIMATION_*_INDEX. An id may have
+// no effect: those that draw by the LED map are left out with SUPPORT_MAP_EFFECTS=0.
+// NIGHT_ANIMATION_INDEX is always there and needs no map: the player falls back on it.
 extern const EffectInfo EFFECTS[];
 extern const int EFFECT_COUNT;
 
 // nullptr when there is no effect with such id
 const EffectInfo* findEffect(int id);
 
-// true if the id denotes an effect the user may select (anything registered except OTA)
+// true if the id denotes an effect the user may select: anything registered except OTA and the mapping mode,
+// which are entered by their own commands (otaBegin(), Player::mapBegin()). An effect that needs the LED map
+// is valid here; whether it can play now is told by Player::available(), and Player::select() checks that.
 bool isValidAnimIndex(int animIndex);
 
-// factories, one per effect source file
+// factories, one per effect source file (anim_sweep.cpp has three, anim_rain.cpp two)
 Effect* createEffectStart();
 Effect* createEffectRun();
 Effect* createEffectPixieDust();
@@ -134,9 +165,19 @@ Effect* createEffectSpread();
 Effect* createEffectFly();
 Effect* createEffectPulse();
 Effect* createEffectStatic();
+Effect* createEffectWave();
+Effect* createEffectSpin();
+Effect* createEffectRise();
+Effect* createEffectFire();
+Effect* createEffectCircles();
+Effect* createEffectDrops();
+Effect* createEffectSearchlight();
 Effect* createEffectMagic();
 Effect* createEffectSolid();
 Effect* createEffectOTA();
+Effect* createEffectMap();
+Effect* createEffectMapTest();
+Effect* createEffectPaint();
 Effect* createEffectOff();
 
 #endif

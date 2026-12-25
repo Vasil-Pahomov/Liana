@@ -91,17 +91,17 @@ Palette PalNY = {5, PalNY_};
 
 // The order defines palette ids; append new palettes at the end to keep saved masks valid.
 const PaletteInfo PALETTES[] = {
-    { "rgb",           "RGB",              &PalRgb },
-    { "rainbow",       "Радуга",           &PalRainbow },
-    { "rainbowstripe", "Радуга с полосами", &PalRainbowStripe },
-    { "party",         "Вечеринка",        &PalParty },
-    { "heat",          "Жар",              &PalHeat },
-    { "fire",          "Огонь",            &PalFire },
-    { "iceblue",       "Лёд",              &PalIceBlue },
-    { "xmas",          "Рождество",        &PalXMas },
-    { "ny",            "Новый год",        &PalNY },
-    { "blr",           "БЧБ",              &PalBLR },
-    { "ua",            "Украина",          &PalUA },
+    { "rgb",           "RGB",               "RGB",                  &PalRgb },
+    { "rainbow",       "Радуга",            "Rainbow",              &PalRainbow },
+    { "rainbowstripe", "Радуга с полосами", "Rainbow with stripes", &PalRainbowStripe },
+    { "party",         "Вечеринка",         "Party",                &PalParty },
+    { "heat",          "Жар",               "Heat",                 &PalHeat },
+    { "fire",          "Огонь",             "Fire",                 &PalFire },
+    { "iceblue",       "Лёд",               "Ice",                  &PalIceBlue },
+    { "xmas",          "Рождество",         "Christmas",            &PalXMas },
+    { "ny",            "Новый год",         "New Year",             &PalNY },
+    { "blr",           "БЧБ",               "Belarus",              &PalBLR },
+    { "ua",            "Украина",           "Ukraine",              &PalUA },
 };
 
 const int PALETTE_COUNT = sizeof(PALETTES) / sizeof(PALETTES[0]);

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-ru="Расписание гирлянды">Garland schedule</title>
+<link rel="stylesheet" type="text/css" href="s.css?v8">
+<script src="lang.js?v3"></script>
+<script src="schedule.js?v3"></script>
+</head>
+<body>
+<div id="sch">
+	<h1 data-ru="Расписание">Schedule</h1>
+	<p id="msg" data-ru="Загрузка...">Loading...</p>
+	<div id="ed" style="display:none">
+		<div id="day" role="group" aria-label="Intervals of the day" data-ru-aria-label="Интервалы суток">
+			<div id="now"></div>
+			<div id="segs"></div>
+			<div id="nowLine"></div>
+			<div id="knobs"></div>
+		</div>
+		<div class="row"><span id="used"></span><button type="button" id="add" data-ru="+ Добавить момент">+ Add a time</button></div>
+		<div class="row nav">
+			<button type="button" id="prev" aria-label="Previous interval" data-ru-aria-label="Предыдущий интервал">&#10094;</button>
+			<h2 id="title" aria-live="polite"></h2>
+			<button type="button" id="next" aria-label="Next interval" data-ru-aria-label="Следующий интервал">&#10095;</button>
+		</div>
+		<div class="row" id="ends">
+			<label data-ru="с">from<span><input type="time" id="t0"><b id="v0" aria-hidden="true"></b></span></label><button type="button" id="x0" class="x">&#10005;</button>
+			<label data-ru="до">to<span><input type="time" id="t1"><b id="v1" aria-hidden="true"></b></span></label><button type="button" id="x1" class="x">&#10005;</button>
+		</div>
+		<div class="row">
+			<label class="sw" data-ru="Гирлянда вкл"><input type="checkbox" id="on"/><span class="tr"></span>Garland on</label>
+			<select id="copy" aria-label="Copy the settings of another interval" data-ru-aria-label="Скопировать настройки другого интервала"></select>
+		</div>
+		<p id="offNote"></p>
+		<div id="sets">
+			<label class="row" data-ru="Яркость">Brightness<input type="range" id="bri" min="1" max="255"><output id="briVal"></output></label>
+			<div class="two">
+				<div role="group" id="fx"><div class="row"><b></b><button type="button" class="all" data-ru="Все">All</button></div></div>
+				<div role="group" id="pals"><div class="row"><b></b><button type="button" class="all" data-ru="Все">All</button></div></div>
+			</div>
+			<p id="mapNote" style="display:none" data-ru="3D: эффект играет, пока модуль использует 3D-карту гирлянды. Если без карты играть нечему, играют «Звёзды».">3D: the effect plays while the unit uses the 3D map of the garland. If nothing else is left without the map, “Stars” play.</p>
+		</div>
+		<div id="bar"><p id="result" role="status"></p><button type="button" id="apply"></button></div>
+	</div>
+	<nav><a href="javascript:history.back()" data-ru="Назад">Back</a> | <a href="/" data-ru="Домой">Home</a></nav>
+</div>
+</body>
+</html>

@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the capture components (package ui.capture). Short and imperative: the user reads them in a dark
+     room at arm's length. Every name starts with capture_; the Russian file must have the same names. -->
+<resources>
+    <!-- phase, for a status chip -->
+    <string name="capture_phase_idle">Not connected</string>
+    <string name="capture_phase_connecting">Connecting</string>
+    <string name="capture_phase_standby">Standing by</string>
+    <string name="capture_phase_aiming">Aiming</string>
+    <string name="capture_phase_capturing">Shooting</string>
+    <string name="capture_phase_paused">Paused</string>
+    <string name="capture_phase_interrupted">Interrupted</string>
+    <string name="capture_phase_failed">No connection</string>
+
+    <!-- the one instruction of the moment -->
+    <string name="capture_headline_idle">Connect to the garland to start</string>
+    <string name="capture_headline_connecting">Connecting to the garland…</string>
+    <string name="capture_headline_capturing">Hold still!</string>
+    <string name="capture_headline_capturing_progress">Hold still! %1$d of %2$d</string>
+    <string name="capture_headline_pattern">The garland shows the chosen LEDs</string>
+    <string name="capture_headline_no_camera">Waiting for the camera…</string>
+    <string name="capture_headline_point">Point the camera at the garland</string>
+    <string name="capture_headline_adjusting">Adjusting the brightness…</string>
+    <string name="capture_headline_syncing">Keep the garland in view: syncing with the camera…</string>
+    <string name="capture_headline_updating">Updating the model…</string>
+    <string name="capture_headline_swaying">Wait until the object and the phone are still</string>
+    <string name="capture_headline_led_count">The LED count changed from %1$d to %2$d: start a new session</string>
+    <string name="capture_next">Next: %1$s</string>
+    <string name="capture_two_sentences">%1$s. %2$s</string>
+    <string name="capture_none">—</string>
+
+    <!-- the mapping mode ended -->
+    <string name="capture_interrupted_player">Another effect was turned on at the garland. Tap Resume to go on</string>
+    <string name="capture_interrupted_watchdog">The garland stopped waiting for the phone. Tap Resume</string>
+    <string name="capture_interrupted_preempted">Another phone took over the garland. Tap Resume to take it back</string>
+    <string name="capture_interrupted_settings">The garland settings were changed. Tap Resume</string>
+    <string name="capture_interrupted_disconnected">Lost the connection to the garland. Check the Wi-Fi and tap Resume</string>
+    <string name="capture_interrupted_brown_out">The garland lost power with all LEDs lit. Lower the level or use a stronger power supply, then tap Resume</string>
+    <string name="capture_interrupted_paused">Shooting is paused. Tap Resume to go on</string>
+    <string name="capture_interrupted_other">The garland left the mapping mode. Tap Resume</string>
+    <string name="capture_station_dropped">The station being shot was lost: shoot it again</string>
+    <string name="capture_action_resume">Resume</string>
+    <string name="capture_action_retry">Try again</string>
+
+    <!-- connecting failed -->
+    <string name="capture_failure_unreachable">Cannot reach the garland. Connect the phone to its Wi-Fi and try again</string>
+    <string name="capture_failure_not_a_unit">This is not a Liana garland, or its firmware is too old. Check the address or update the firmware</string>
+    <string name="capture_failure_refused_ota">The garland is updating its firmware. Wait until it is done and try again</string>
+    <string name="capture_failure_refused_no_strip">The garland has no LED strip set up. Set it up on its web page and try again</string>
+    <string name="capture_failure_refused_dark">The garland brightness is at zero. Turn it up and try again</string>
+    <string name="capture_failure_refused">The garland refused to start mapping. Try again</string>
+    <string name="capture_failure_timeout">The garland stopped answering. Check its power and Wi-Fi and try again</string>
+    <string name="capture_failure_mapping_ended">The garland left the mapping mode. Try again</string>
+    <string name="capture_failure_no_room">There is no room for the map on the garland. Keep it on the phone: export it instead</string>
+    <string name="capture_failure_protocol">The garland gave an answer the app does not understand. Update the firmware and the app, then try again</string>
+
+    <!-- where to go next; degrees are rounded to 5 -->
+    <string name="capture_advice_first">Stand in front of the garland and shoot the first station</string>
+    <string name="capture_advice_second">Walk a little way around the garland and shoot the second station</string>
+    <string name="capture_advice_second_right">Walk about %1$d° to the right around the garland and shoot the second station</string>
+    <string name="capture_advice_second_left">Walk about %1$d° to the left around the garland and shoot the second station</string>
+    <string name="capture_advice_move">Walk on around the garland and shoot the next station</string>
+    <string name="capture_advice_move_here">Shoot one more station from about here</string>
+    <string name="capture_advice_move_right">Walk about %1$d° to the right around the garland and shoot</string>
+    <string name="capture_advice_move_left">Walk about %1$d° to the left around the garland and shoot</string>
+    <string name="capture_advice_parallax">The stations are too close together: walk on further the same way</string>
+    <string name="capture_advice_parallax_degrees">The stations are too close together: walk on about %1$d° the same way</string>
+    <string name="capture_advice_not_registered">Station %1$d: not in the model. Shoot one halfway between it and its neighbour</string>
+    <string name="capture_advice_not_registered_any">A station does not fit in: shoot one halfway between it and its neighbour</string>
+    <string name="capture_advice_unreliable">The model is unreliable: shoot from other points or start over</string>
+    <string name="capture_advice_complete">The map is complete: open it, or add stations to refine it</string>
+    <string name="capture_advice_improve">Optional: more stations would make the map more accurate</string>
+    <string name="capture_advice_improve_right">Optional: one more station about %1$d° to the right would make the map more accurate</string>
+    <string name="capture_advice_improve_left">Optional: one more station about %1$d° to the left would make the map more accurate</string>
+
+    <!-- the same advice with the phone on a tripod and the object turned: the camera to the right around the
+         object is the object turned clockwise seen from above, its side facing the phone going to the left -->
+    <string name="capture_advice_turn_first">Put the phone on a tripod in front of the object and shoot the first station</string>
+    <string name="capture_advice_turn_second">Turn the object a little and shoot the second station</string>
+    <string name="capture_advice_turn_second_cw">Turn the object about %1$d° clockwise (near side to the left) and shoot the second station</string>
+    <string name="capture_advice_turn_second_ccw">Turn the object about %1$d° anticlockwise (near side to the right) and shoot the second station</string>
+    <string name="capture_advice_turn_move">Turn the object further the same way and shoot the next station</string>
+    <string name="capture_advice_turn_move_here">Turn the object just a little and shoot one more station</string>
+    <string name="capture_advice_turn_move_cw">Turn the object about %1$d° clockwise (near side to the left) and shoot</string>
+    <string name="capture_advice_turn_move_ccw">Turn the object about %1$d° anticlockwise (near side to the right) and shoot</string>
+    <string name="capture_advice_turn_parallax">The stations are too close together: turn the object further the same way</string>
+    <string name="capture_advice_turn_parallax_degrees">The stations are too close together: turn the object about %1$d° more the same way</string>
+    <string name="capture_advice_turn_not_registered">Station %1$d: not in the model. Turn the object to halfway between that station and its neighbour and shoot one more</string>
+    <string name="capture_advice_turn_not_registered_any">A station does not fit in: turn the object to halfway between that station and its neighbour and shoot one more</string>
+    <string name="capture_advice_turn_unreliable">The model is unreliable: stand the object upright and firm, then shoot more stations or start over</string>
+    <string name="capture_advice_turn_improve_cw">Optional: one more station after turning the object about %1$d° clockwise (near side to the left) from where it stands now would make the map more accurate</string>
+    <string name="capture_advice_turn_improve_ccw">Optional: one more station after turning the object about %1$d° anticlockwise (near side to the right) from where it stands now would make the map more accurate</string>
+    <!-- the picture moved during the aim and has come to rest: the turn the advice asked for may be done -->
+    <string name="capture_turn_done">The object has stopped: if you have turned it, shoot</string>
+    <!-- a map with a station shot by turning the object: its front is the side that faced the phone at this station -->
+    <string name="capture_turn_return_front">When you are done, turn the object back the way it stood for station %1$d: the side that faced the phone then is the front of the map</string>
+
+    <!-- a station that shows nearly the same view as an earlier one (its number) -->
+    <string name="capture_duplicate_walk">The view nearly repeats station %1$d: move to one side</string>
+    <string name="capture_duplicate_turn">The view nearly repeats station %1$d: turn the object to a new position</string>
+
+    <!-- the walked turn against the advised one -->
+    <string name="capture_walk_progress">Walked %1$d° of ~%2$d°</string>
+    <string name="capture_walk_arrived">About there: aim and shoot</string>
+    <string name="capture_walk_too_far">Too far: go back about %1$d°</string>
+    <string name="capture_walk_wrong_way_right">Wrong way: go to the right</string>
+    <string name="capture_walk_wrong_way_left">Wrong way: go to the left</string>
+
+    <!-- while aiming -->
+    <string name="capture_hint_no_leds">No LEDs in view: point the camera at the garland</string>
+    <string name="capture_hint_few_leds">Only a few LEDs in view: aim at the whole garland</string>
+    <string name="capture_hint_dim_room">Dim the room: the background is too bright</string>
+    <string name="capture_hint_stray_light">Too much stray light from the garland: aim at the garland itself</string>
+    <string name="capture_hint_too_bright">Too bright even at the lowest level: step back</string>
+    <string name="capture_hint_too_dim">Too faint even at the highest level: come closer</string>
+    <string name="capture_hint_step_back">Step back: the whole garland must fit in the frame</string>
+    <string name="capture_hint_come_closer">Come closer: the garland is small in the frame</string>
+    <string name="capture_hint_looks_good">Looks good: hold the phone steady</string>
+
+    <!-- what went wrong at a station, as what to do -->
+    <string name="capture_problem_no_leds">No LEDs found: point the camera at the garland and dim the room</string>
+    <string name="capture_problem_too_few">Too few LEDs recognised: hold still and keep the whole garland in view</string>
+    <plurals name="capture_problem_too_few_counts">
+        <item quantity="one">%1$d LED recognised, at least %2$d needed (bright spots in all: %3$d): hold still and keep the whole garland in view</item>
+        <item quantity="other">%1$d LEDs recognised, at least %2$d needed (bright spots in all: %3$d): hold still and keep the whole garland in view</item>
+    </plurals>
+    <string name="capture_problem_moved">The camera moved more than can be allowed for: hold the phone firmer, rest it on something or choose Hand-held in the settings</string>
+    <string name="capture_problem_moved_tripod">The tripod moved during the shot: check that it stands firm and shoot again</string>
+    <string name="capture_problem_moved_handheld">The camera moved too much even for hand-held shooting: hold the phone with both hands and press your elbows to your body</string>
+    <string name="capture_problem_moved_turn">The object was still swaying or the tripod was touched: wait until everything is still and shoot again</string>
+    <string name="capture_problem_shaken">The phone swayed during the shot: the station is added, but may be a little less accurate</string>
+    <string name="capture_problem_shaken_tripod">The tripod swayed during the shot: the station is added, but may be a little less accurate</string>
+    <string name="capture_problem_timing">The frames got out of step with the garland: move closer to it and shoot again</string>
+    <string name="capture_problem_bright_background">The background is bright: dim the room</string>
+    <string name="capture_problem_overexposed">The LEDs are too bright: step back</string>
+    <string name="capture_problem_underexposed">The LEDs are too faint: come closer</string>
+    <string name="capture_problem_out_of_frame">Part of the garland is out of the frame: step back</string>
+    <string name="capture_problem_reflections">Reflections in view: keep windows, mirrors and shiny ornaments out of the frame</string>
+    <string name="capture_problem_short_no_leds">no LEDs</string>
+    <string name="capture_problem_short_too_few">few LEDs</string>
+    <string name="capture_problem_short_moved">phone moved</string>
+    <string name="capture_problem_short_moved_turn">object swayed</string>
+    <string name="capture_problem_short_shaken">phone swayed</string>
+    <string name="capture_problem_short_shaken_tripod">tripod swayed</string>
+    <string name="capture_problem_short_timing">out of step</string>
+    <string name="capture_problem_short_bright_background">bright room</string>
+    <string name="capture_problem_short_overexposed">too bright</string>
+    <string name="capture_problem_short_underexposed">too faint</string>
+    <string name="capture_problem_short_out_of_frame">out of frame</string>
+    <string name="capture_problem_short_reflections">reflections</string>
+
+    <!-- why a station was not used -->
+    <string name="capture_rejection_aborted">The camera could not keep up with the garland. Hold the phone still and shoot again</string>
+    <string name="capture_rejection_unusable">Too few LEDs were recognised. Shoot this station again</string>
+    <string name="capture_rejection_camera_changed">The phone switched to another lens or zoom. Leave the capture screen and open it again</string>
+    <string name="capture_rejection_led_count">The garland has another number of LEDs now. Start a new session</string>
+    <string name="capture_rejection_link_timeout">The garland stopped answering. Move closer to it and shoot again</string>
+    <string name="capture_rejection_mapping_ended">The garland left the mapping mode. Tap Resume and shoot again</string>
+    <string name="capture_rejection_disconnected">The connection was lost. Reconnect and shoot again</string>
+    <string name="capture_rejection_camera_stalled">The camera stopped sending pictures. Shoot again</string>
+    <string name="capture_rejection_cancelled">The station was cancelled</string>
+    <string name="capture_rejection_internal">Something went wrong. Shoot again</string>
+
+    <!-- why the model should not be trusted -->
+    <string name="capture_warning_high_residual">The stations do not agree: the garland may have moved. Remove doubtful stations or start over</string>
+    <string name="capture_warning_many_rejected">Many detections were thrown away: keep windows, mirrors and shiny ornaments out of the frame</string>
+    <string name="capture_warning_weak_station">One station fits poorly: remove it or shoot again near it</string>
+    <string name="capture_warning_gravity">The tilt sensor disagrees between stations: hold the phone still while shooting</string>
+    <string name="capture_warning_gravity_turn">The turning axis is tilted: the stand is not level or the object was set down differently. Level the stand and remove the stations shot before that, or start over</string>
+
+    <!-- snackbars -->
+    <plurals name="capture_notice_added">
+        <item quantity="one">Station %1$d added: +%2$d new LED, %3$d shared</item>
+        <item quantity="other">Station %1$d added: +%2$d new LEDs, %3$d shared</item>
+    </plurals>
+    <string name="capture_notice_rejected">Station not used. %1$s</string>
+    <string name="capture_notice_brown_out">The garland dropped out with all LEDs lit (about %2$.1f A at level %1$d). Use level %3$d or a stronger power supply</string>
+    <string name="capture_notice_link_timeout">The garland is slow to answer: move closer to it or to the router</string>
+    <string name="capture_notice_camera_stalled">The camera stopped sending pictures: leave the capture screen and open it again</string>
+    <string name="capture_notice_camera_error">Camera error: keep aiming; if it repeats, restart the app</string>
+    <string name="capture_notice_exposure_up">The LEDs were too faint, so the camera made the picture brighter. Wait a moment</string>
+    <string name="capture_notice_exposure_down">The LEDs were too bright, so the camera made the picture darker. Wait a moment</string>
+    <string name="capture_notice_reconstruction_failed">Could not compute the model: remove the last station or shoot another one</string>
+    <string name="capture_notice_led_count">The LED count of the garland changed from %1$d to %2$d. Start a new session</string>
+    <string name="capture_notice_internal">Something went wrong inside the app. Carry on; if it repeats, restart the app</string>
+
+    <!-- statistics -->
+    <string name="capture_stats_stations">Stations</string>
+    <string name="capture_stats_stations_value">%1$d of %2$d in the model</string>
+    <string name="capture_stats_in_view">LEDs in view now</string>
+    <string name="capture_stats_of_total">%1$d of %2$d</string>
+    <string name="capture_stats_last_station">Recognised at the last station</string>
+    <string name="capture_stats_last_rejected">not used</string>
+    <string name="capture_stats_no_model">No model yet: it needs two stations</string>
+    <string name="capture_stats_placed">LEDs placed</string>
+    <!-- LED status: the one name on every screen (statistics, viewer legend, LED details); it fits one LED too -->
+    <string name="capture_status_multi_view">3+ views</string>
+    <string name="capture_status_two_views">2 views</string>
+    <string name="capture_status_single_view">1 view</string>
+    <string name="capture_status_interpolated">From neighbours</string>
+    <string name="capture_status_unknown">No position</string>
+    <string name="capture_stats_never_seen">Never seen</string>
+    <string name="capture_stats_accuracy">Accuracy</string>
+    <string name="capture_stats_accuracy_value">±%1$.1f%% of height</string>
+    <string name="capture_stats_accuracy_p90">9 LEDs of 10 within</string>
+    <string name="capture_stats_percent">±%1$.1f%%</string>
+    <string name="capture_stats_verdict">Overall</string>
+    <!-- the verdict on a map (MapVerdict), after its accuracy figure: each phrase names its noun -->
+    <string name="capture_verdict_excellent">excellent accuracy</string>
+    <string name="capture_verdict_good">good accuracy</string>
+    <string name="capture_verdict_fair">fair accuracy</string>
+    <string name="capture_verdict_rough">low accuracy</string>
+    <string name="capture_verdict_incomplete">incomplete map</string>
+    <string name="capture_verdict_unreliable">unreliable map</string>
+    <string name="capture_stats_more">Details</string>
+    <string name="capture_stats_less">Less</string>
+    <string name="capture_stats_level">LED level</string>
+    <string name="capture_stats_level_auto">%1$d of %2$d, auto</string>
+    <string name="capture_stats_level_manual">%1$d of %2$d, manual</string>
+    <string name="capture_stats_current">Current, all LEDs lit</string>
+    <string name="capture_stats_current_value">%1$.1f A of %2$.1f A</string>
+    <string name="capture_stats_round_trip">Garland response</string>
+    <string name="capture_stats_camera_lag">Camera delay</string>
+    <string name="capture_stats_ms">%1$.0f ms</string>
+    <string name="capture_stats_measuring">measuring…</string>
+    <string name="capture_stats_reprojection">Fit error</string>
+    <string name="capture_stats_px">%1$.1f px</string>
+
+    <!-- list of stations -->
+    <string name="capture_stations_empty">No stations yet</string>
+    <string name="capture_station_title">Station %1$d</string>
+    <string name="capture_station_heading">Station %1$d · %2$s</string>
+    <string name="capture_station_counts">LEDs %1$d · new %2$d · shared %3$d</string>
+    <string name="capture_station_registered">In the model</string>
+    <string name="capture_station_not_registered">Not in the model</string>
+    <string name="capture_station_pending">Computing…</string>
+    <string name="capture_station_problems">Problems: %1$s</string>
+    <string name="capture_station_remove">Remove station %1$d</string>
+    <string name="capture_station_remove_title">Remove station %1$d?</string>
+    <string name="capture_station_remove_text">The model will be computed again without it.</string>
+    <string name="capture_station_remove_confirm">Remove</string>
+    <string name="capture_cancel">Cancel</string>
+    <string name="capture_azimuth_front">front</string>
+    <string name="capture_azimuth_back">back</string>
+    <string name="capture_azimuth_right">%1$d° right</string>
+    <string name="capture_azimuth_left">%1$d° left</string>
+    <!-- the demo camera told as the virtual garland turned in front of a fixed camera -->
+    <string name="capture_demo_turned_none">The garland is not turned</string>
+    <string name="capture_demo_turned_cw">The garland is turned %1$d° clockwise</string>
+    <string name="capture_demo_turned_ccw">The garland is turned %1$d° anticlockwise</string>
+
+    <!-- shutter -->
+    <string name="capture_button_shoot">Shoot</string>
+    <string name="capture_button_wait">Wait</string>
+    <string name="capture_button_busy">…</string>
+    <string name="capture_button_progress">%1$d/%2$d</string>
+    <string name="capture_button_description_ready">Shoot a station</string>
+    <string name="capture_button_description_wait">Shoot a station. Better wait: the camera and the garland are still adjusting</string>
+    <string name="capture_button_description_busy">Shooting a station</string>
+    <string name="capture_button_description_off">Shooting is not possible now</string>
+
+    <!-- top view -->
+    <string name="capture_coverage_description">Top view around the garland: how well each side is covered, the stations, your position and where to go next</string>
+    <string name="capture_coverage_not_placed">Not in the model: %1$s</string>
+    <string name="capture_coverage_you">You</string>
+    <string name="capture_coverage_next">Next</string>
+    <string name="capture_coverage_description_turn">Top view of the object: how well each side is covered, the stations and the next view</string>
+    <string name="capture_coverage_next_turn">Next view</string>
+</resources>

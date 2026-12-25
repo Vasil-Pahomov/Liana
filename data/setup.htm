@@ -4,36 +4,14 @@
 <head>
 	<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 	<meta charset="utf-8"/>
-	<title>Настройки гирлянды</title>
+	<title data-ru="Настройки гирлянды">Garland settings</title>
 	<link rel="stylesheet" type="text/css" href="s.css?v2">
+	<script src="lang.js?v1"></script>
 	<script>
 document.addEventListener("DOMContentLoaded", start);
 
 function start() {
 	document.getElementById('neofeature').value = '{{neofeature}}';
-	document.getElementById('nightEnabled').checked = '{{nightEnabled}}' === '1';
-	loadNightEffects();
-}
-
-// the night effect list comes from the firmware catalog; until it loads (or if it fails)
-// the select holds only the current effect number, so the form still submits it unchanged
-function loadNightEffects() {
-	fetch('/api/catalog')
-		.then(function (r) { return r.json(); })
-		.then(function (cat) {
-			const sel = document.getElementById('nightAnim');
-			const current = sel.value;
-			sel.innerHTML = '';
-			for (const e of cat.effects) {
-				if (!e.cyclable) continue;
-				const opt = document.createElement('option');
-				opt.value = e.id;
-				opt.textContent = e.title;
-				sel.appendChild(opt);
-			}
-			sel.value = current;
-		})
-		.catch(function (err) { console.log('catalog: ' + err); });
 }
 	</script>
 </head>
@@ -41,18 +19,14 @@ function loadNightEffects() {
 <body>
 	<div style='text-align:left;display:inline-block;width:320px;padding:5px'>
 		<form method='post' action='/setup'>
-			<label>Яркость (1..255)
-				<input type='number' min='1' max='255' id='brigthness' name='brightness' placeholder='Яркость' value='{{brightness}}'>
-			</label>
-			<br><hr>
-			<label>Смена эффекта или палитры, сек (5..3600)
+			<label data-ru="Смена эффекта или палитры, сек (5..3600)">Effect or palette change interval, sec (5..3600)
 				<input type='number' min='5' max='3600' name='cycleSeconds' value='{{cycleSeconds}}'>
 			</label>
 			<br><hr>
-			<label>К-во светодиодов
-				<input type='number' min='1' max='1024' id='leds' name='leds' placeholder='К-во светодиодов' value='{{leds}}'>
+			<label data-ru="К-во светодиодов">Number of LEDs
+				<input type='number' min='1' max='1024' id='leds' name='leds' placeholder='Number of LEDs' data-ru-placeholder='К-во светодиодов' value='{{leds}}'>
 			</label>
-			<label>Конфигурация LED
+			<label data-ru="Конфигурация LED">LED type
 				<select id="neofeature" name="neofeature">
 					<option value="0">RGB</option>
 					<option value="1">GRB</option>
@@ -63,29 +37,13 @@ function loadNightEffects() {
 					<option value="6">BGR</option>
 				</select>
 			</label>
-			<br><hr>
-			<label><input type='checkbox' id='nightEnabled' name='nightEnabled' value='1'>Ночной режим</label>
-			<label>Начало (ЧЧ:ММ)
-				<input type='time' name='nightStart' value='{{nightStart}}' required>
-			</label>
-			<label>Конец (ЧЧ:ММ)
-				<input type='time' name='nightEnd' value='{{nightEnd}}' required>
-			</label>
-			<label>Эффект ночью
-				<select id='nightAnim' name='nightAnim'>
-					<option value='{{nightAnim}}'>{{nightAnim}}</option>
-				</select>
-			</label>
-			<label>Яркость ночью (0..255)
-				<input type='number' min='0' max='255' name='nightBrightness' value='{{nightBrightness}}'>
-			</label>
 			<br><br>
 
-			<button type='submit'>Применить</button>
+			<button type='submit' data-ru='Применить'>Apply</button>
 		</form>
-		<br>
-		<a href="javascript:history.back()">Назад</a> |
-		<a href="/">Домой</a>
+		<p><a href="schedule.htm" data-ru="Яркость, эффекты и часы работы — в расписании">The brightness, the effects and the hours are in the schedule</a></p>
+		<a href="javascript:history.back()" data-ru="Назад">Back</a> |
+		<a href="/" data-ru="Домой">Home</a>
 	</div>
 </body>
 

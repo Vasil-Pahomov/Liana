@@ -10,6 +10,12 @@
 #include "math.h"
 #include "hw_led.h"
 #include "timeutil.h"
+#if SUPPORT_MAP_EFFECTS
+#include "searchlight.h"
+#endif
+#include "map_codec.h"
+#include "ledmap.h"
+#include "paint.h"
 
 NeoPixelWrapper * strip;
 
@@ -51,7 +57,7 @@ static size_t stripBytesPerLed(int type) {
 // whether the engine for this strip leaves HEAP_RESERVE free; checked before a runtime reallocation,
 // so that the unit keeps working (or restarts on purpose) rather than running out of memory later
 static bool enoughHeapFor(int leds, int type) {
-    size_t total = (size_t)leds * (sizeof(byte) + 2 * (2 * sizeof(Color) + sizeof(int)))
+    size_t total = (size_t)leds * (sizeof(LedPos) + 2 * (2 * sizeof(Color) + sizeof(int)))
                  + STRIP_BUFFERS * (size_t)leds * stripBytesPerLed(type) + sizeof(NeoPixelWrapper);
     return freeHeap() >= total + HEAP_RESERVE;
 }
@@ -60,14 +66,13 @@ void Anim::begin()
 {
     if (initialized) return;
 
-    // the registry must provide every regular effect id, otherwise cycling would select nothing
-    for (int id = 0; id < ANIM_COUNT; id++) {
-        if (findEffect(id) == nullptr) {
-            Serial.printf("Effect %d is missing in the registry\n", id);
-        }
+    // A regular effect id may have no effect in this build, and the player skips what cannot play. The one
+    // it falls back on must be there and need no LED map, or there would be nothing left to play.
+    const EffectInfo* standIn = findEffect(NIGHT_ANIMATION_INDEX);
+    if (standIn == nullptr || standIn->needsMap) {
+        Serial.println(F("NIGHT_ANIMATION_INDEX must be an effect that needs no LED map"));
     }
 
-    outBrightness = settings.brightness;
     if (!allocate(settings.leds, settings.neofeature)) {
         Serial.println(F("Not enough memory for the LED buffers"));
     }
@@ -91,14 +96,11 @@ bool Anim::allocate(int leds, int type)
         return false;
     }
 
-    // height translation table (used by some effects to linearly align data across a NY tree assuming it's conic)
-    heightTable = new (std::nothrow) byte[leds];
-    if (heightTable == nullptr) {
+    // positions of the LEDs; filled below, once everything is there
+    geoPos = new (std::nothrow) LedPos[leds];
+    if (geoPos == nullptr) {
         release();
         return false;
-    }
-    for (int i = 0; i < leds; i++) {
-        heightTable[i] = (byte)floorf(255.0 * (1.0 - sqrtf(1.0 - (float)i / (float)leds)));
     }
 
     for (int s = 0; s < 2; s++) {
@@ -112,13 +114,49 @@ bool Anim::allocate(int leds, int type)
         }
         ctx.ledsNum = leds;
         ctx.palette = PALETTES[0].palette;
-        ctx.heightTable = heightTable;
+        ctx.geo = &geo;
     }
 
     ledsNum = leds;
     stripType = type;
+    loadGeometry();
     initialized = true;
     return true;
+}
+
+void Anim::loadGeometry()
+{
+    bool axisFitted = false;
+    const char* error = ledmapLoadGeometry(geoPos, ledsNum, axisFitted);
+    if (error != nullptr) {
+        // "nomap" is the usual case and says nothing new; anything else is a map that is there and not used
+        if (strcmp(error, "nomap") != 0) {
+            Serial.printf(PSTR("LED map not used: %s\n"), error);
+        }
+        geoFillCone(geoPos, ledsNum);
+    } else {
+        Serial.printf(PSTR("LED map loaded: %d LEDs\n"), ledsNum);
+    }
+    geoFinish(geo, geoPos, ledsNum, error == nullptr, axisFitted);
+#if SUPPORT_MAP_EFFECTS
+    geoTree = searchlightFits(geo, ledsNum);
+#endif
+}
+
+void Anim::reloadGeometry()
+{
+    if (!initialized) return;
+    // An effect that draws by the positions has made its own numbers of them in setUp() and must not go on
+    // with other ones. One that is fading out goes at once; the current one is the caller's to replace.
+    const EffectInfo* outgoing = slots[1 - cur].info;
+    if (outgoing != nullptr && outgoing->needsMap) cutTransition();
+    loadGeometry();
+}
+
+void Anim::cutTransition()
+{
+    dropEffect(slots[1 - cur]);
+    transitioning = false;
 }
 
 void Anim::release()
@@ -133,12 +171,14 @@ void Anim::release()
         ctx.tmp = nullptr;
         ctx.seq = nullptr;
         ctx.ledsNum = 0;
-        ctx.heightTable = nullptr;
+        ctx.geo = nullptr;
     }
     transitioning = false;
 
-    delete[] heightTable;
-    heightTable = nullptr;
+    delete[] geoPos;
+    geoPos = nullptr;
+    geo = LedGeometry();
+    geoTree = false;
 
     // NeoPixelBus waits in its destructor until the last frame has been sent
     delete strip;
@@ -165,6 +205,14 @@ bool Anim::reconfigure(int leds, int type)
     // order would show garbage there; the old driver turns the whole old strip off first
     blank();
     release();
+
+    // The picture is a color per LED: it means nothing on a strip of another length, and its memory may be
+    // what the new strip needs. No effect reads it any more, release() has dropped them.
+    if (leds != pictureLeds) {
+        delete[] picture;
+        picture = nullptr;
+        pictureLeds = 0;
+    }
 
     if (!enoughHeapFor(leds, type)) {
         Serial.printf("Not enough memory for %d LEDs: free %u, largest block %u\n",
@@ -217,10 +265,19 @@ void Anim::select(int effectId, int palInd)
     s.effect->setUp();
     if (info->id == ANIMATION_SOLID_INDEX) {
         static_cast<EffectSolid*>(s.effect)->setParams(solid, false);
+    } else if (info->id == ANIMATION_PAINT_INDEX) {
+        static_cast<EffectPaint*>(s.effect)->setPicture(picture);
     }
 
     transitioning = (slots[1 - cur].effect != nullptr);
     transEndMs = millis() + TRANSITION_MS;
+
+    if (info->id == ANIMATION_MAP_INDEX) {
+        // Nothing fades into the mapping mode: run() stops drawing, so the outgoing effect would stay frozen on
+        // the strip (and in memory) until the first frame command. It goes at once and the strip turns dark.
+        cutTransition();
+        blank();
+    }
 
     if (effectId == ANIMATION_OFF_INDEX) {
         ledTurnOff();
@@ -230,25 +287,15 @@ void Anim::select(int effectId, int palInd)
     Serial.print('('); Serial.print(info->name); Serial.print(')');
 }
 
-void Anim::setPalette(int palInd)
-{
-    if (palInd < 0 || palInd >= PALETTE_COUNT) return;
-    Slot& s = slots[cur];
-    if (s.effect == nullptr) return;
-    if (s.info->restartOnPaletteChange) {
-        select(s.info->id, palInd);
-    } else {
-        s.ctx.palette = PALETTES[palInd].palette;
-        s.effect->setPalette(s.ctx.palette);
-    }
-}
-
 void Anim::run()
 {
     if (!initialized || !timeReached(nextFrameMs)) {
         return;
     }
     nextFrameMs = millis() + FRAME_MS;
+
+    // the pixels belong to directFrame(): a frame of the engine would wipe the pattern that is being filmed
+    if (directMode()) return;
 
     Slot& c = slots[cur];
     Slot& o = slots[1 - cur];
@@ -285,6 +332,34 @@ void Anim::run()
     strip->Show();
 }
 
+bool Anim::directFrame(const uint8_t* mask, size_t maskLen, uint8_t level)
+{
+    // release() drops the effects, so a strip that is being reallocated (or failed to be) is not in the mode
+    if (!initialized || strip == nullptr || !directMode()) return false;
+    if (mask == nullptr || maskLen < mapMaskBytes(ledsNum)) return false;
+
+    const RgbColor lit(level, level, level);
+    const RgbColor dark(0);
+    for (int i = 0; i < ledsNum; i++) {
+        strip->SetPixelColor(i, mapMaskBit(mask, i) ? lit : dark);
+    }
+    // Not gated by CanShow(): it is false forever for a strip type without a driver. Show() itself waits for
+    // the previous frame where the driver needs that, and nothing else draws while the mode is on.
+    strip->Show();
+    return true;
+}
+
+int Anim::directShowMs() const
+{
+#if defined(ESP32)
+    // the RMT driver returns from Show() when the transmission has started and sends in the background
+    return mapFrameMs(ledsNum, (int)stripBytesPerLed(stripType));
+#else
+    // the UART driver returns from Show() when the frame is out, all but the last bytes in its FIFO (320 us)
+    return 1;
+#endif
+}
+
 void Anim::setMagicParams(byte ind, byte position, byte color, bool isBoom)
 {
     Slot& s = slots[cur];
@@ -299,5 +374,33 @@ void Anim::setSolidParams(const SolidParams& p)
     Slot& s = slots[cur];
     if (s.effect != nullptr && s.info->id == ANIMATION_SOLID_INDEX) {
         static_cast<EffectSolid*>(s.effect)->setParams(solid, true);
+    }
+}
+
+const char* Anim::paint(const uint8_t* msg, size_t len)
+{
+    if (!initialized) return "nostrip";
+    if (!paintValid(msg, len, ledsNum)) return "format";
+    if (picture == nullptr) {
+        size_t need = (size_t)ledsNum * sizeof(Color);
+        if (freeHeap() < need + HEAP_RESERVE) return "memory";
+        picture = new (std::nothrow) Color[ledsNum]; // black
+        if (picture == nullptr) return "memory";
+        pictureLeds = ledsNum;
+        for (Slot& s : slots) {
+            if (s.effect != nullptr && s.info->id == ANIMATION_PAINT_INDEX) {
+                static_cast<EffectPaint*>(s.effect)->setPicture(picture);
+            }
+        }
+    }
+    paintApply(msg, len, picture);
+    return nullptr;
+}
+
+void Anim::paintClear()
+{
+    if (picture == nullptr) return;
+    for (int i = 0; i < pictureLeds; i++) {
+        picture[i] = Color(0);
     }
 }

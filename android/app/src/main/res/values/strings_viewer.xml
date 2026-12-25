@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 3D map viewer -->
+    <string name="viewer_description">3D map of the garland. LEDs placed: %1$d of %2$d</string>
+    <string name="viewer_empty">No LED has a position yet</string>
+
+    <!-- the names of the LED statuses are capture_status_* (strings_capture.xml), the same on every screen -->
+
+    <!-- colour modes -->
+    <string name="viewer_color_status">Quality</string>
+    <string name="viewer_color_index">Order</string>
+    <string name="viewer_color_height">Height</string>
+
+    <!-- ramp legends -->
+    <string name="viewer_legend_index">Along the wire</string>
+    <string name="viewer_legend_start">Start</string>
+    <string name="viewer_legend_end">End</string>
+    <string name="viewer_legend_height">Height</string>
+    <string name="viewer_legend_bottom">Bottom</string>
+    <string name="viewer_legend_top">Top</string>
+
+    <!-- sweep directions, as seen from the first station -->
+    <string name="viewer_sweep_x">Left to right</string>
+    <string name="viewer_sweep_y">Front to back</string>
+    <string name="viewer_sweep_z">Bottom to top</string>
+</resources>

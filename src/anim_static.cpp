@@ -1,6 +1,7 @@
 #include "effects.h"
 
-// Palette gradient along the "height" of a conic tree, with a glow and random sparks.
+// Palette gradient along the height of the garland, with a glow and random sparks. The heights are those of
+// the stored LED map, or, without one, of a strip wound evenly up a conic tree.
 class EffectStatic : public Effect {
     int inc = 0; // >0 bottom to top smooth, <0 top to bottom smooth, 0 bottom to top hard
     Glow glow;
@@ -14,12 +15,14 @@ public:
     void run() override {
         for (int i=0;i<ledsNum;i++) {
             Color c;
+            byte h = geo->height(i);
             if (inc>0) {
-                c = palette->getPalColor((float)heightTransTable[i]/255.0);
+                c = palette->getPalColor((float)h/255.0);
             } else if (inc<0) {
-                c = palette->getPalColor(1.0-(float)heightTransTable[i]/255.0);
+                c = palette->getPalColor(1.0-(float)h/255.0);
             } else {
-                c = palette->colors[heightTransTable[i]*palette->numColors/255];
+                // the top of a mapped garland is at 255, where the conic guess never gets
+                c = palette->getPalStep(h);
             }
             leds[i] = glow.apply(c, i);
         }

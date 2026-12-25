@@ -1,30 +1,36 @@
 <!DOCTYPE HTML>
-<html lang="ru-RU">
+<html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Liana</title>
-<link rel="stylesheet" type="text/css" href="s.css?v3">
-<script src="main.js?v4"></script>
+<link rel="stylesheet" type="text/css" href="s.css?v8">
+<script src="lang.js?v3"></script>
+<script src="main.js?v10"></script>
 </head>
 <body>
 	<div id="savemsg" style="display:none"></div>
-	<div id="dscon">Соединение...</div>
+	<div id="dscon" data-ru="Соединение...">Connecting...</div>
 	<div id="allc" style="display:none;">
-		<label><input type="checkbox" id="onBox"/>Включен</label>
+		<div id="mapmsg" style="display:none;color:orange" data-ru="Идёт съёмка карты гирлянды. Выбор эффекта или выключение прервёт её.">The garland is being mapped. Selecting an effect or switching it off will stop that.</div>
+		<label data-ru="Включен"><input type="checkbox" id="onBox"/>On</label>
+		<div id="ivl" style="display:none"><a href="schedule.htm"></a></div>
 		<div id="mainControls">
 			<div class="col" id="anims"></div>
 			<div class="col" id="pals"></div>
+			<div id="nomapmsg" style="display:none;clear:both;color:#888"></div>
+			<div id="paintc"></div>
 			<div id="magicc" style="display:none"></div>
 			<div id="solidc"></div>
 			<div id="solidp" style="display:none">
-				<div id="wheel" role="img" aria-label="Цветовой круг"><div id="wheelDot"></div></div>
-				<label class="sw"><input type="checkbox" id="solidFlicker"/><span class="tr"></span>Мерцание</label>
-				<label class="sw"><input type="checkbox" id="solidSparks"/><span class="tr"></span>Вспышки</label>
+				<div id="wheel" role="img" aria-label="Color wheel" data-ru-aria-label="Цветовой круг"><div id="wheelDot"></div></div>
+				<label class="sw" data-ru="Мерцание"><input type="checkbox" id="solidFlicker"/><span class="tr"></span>Flicker</label>
+				<label class="sw" data-ru="Вспышки"><input type="checkbox" id="solidSparks"/><span class="tr"></span>Sparks</label>
 			</div>
 		</div>
 	</div>
-	<a href="setup.htm">Лента</a> |
+	<a href="schedule.htm" data-ru="Расписание">Schedule</a> |
+	<a href="setup.htm" data-ru="Лента">Strip</a> |
 	<a href="wifi.htm">WiFi</a> |
 	<a href="mqtt.htm">MQTT</a> |
 	<a href="ota.htm">OTA</a>

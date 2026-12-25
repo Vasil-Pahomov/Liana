@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+    The window behind Compose: the dark background of the app from the first frame, so that opening it in a dark
+    room does not flash white. Compose draws everything else (ui/theme/Theme.kt); the system bars are made
+    transparent by enableEdgeToEdge() in the activity.
+    -->
+    <style name="Theme.LianaMapper" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorBackground">@color/window_background</item>
+    </style>
+
+    <color name="window_background">#FF0D1015</color>
+</resources>
