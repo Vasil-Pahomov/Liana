@@ -354,7 +354,9 @@ function apply() {
 // one after another: the web server of the unit has one client at a time
 function load() {
 	getJson('/api/catalog?lang=' + LANG).then(function(cat) {
-		return getJson('/api/schedule').then(function(s) { begin(cat, s); });
+		return getJson('/api/state').then(function(state) {
+			return getJson('/api/schedule').then(function(s) { begin(cat, state, s); });
+		});
 	}).catch(function(err) {
 		console.log('Load error: ' + err);
 		byId('msg').textContent = tr('The unit does not answer, retrying...', 'Нет связи с модулем, повтор...');
@@ -362,8 +364,10 @@ function load() {
 	});
 }
 
-function begin(cat, s) {
-	const effects = cat.effects.filter(function(e) { return e.cyclable; });
+function begin(cat, state, s) {
+	// Without the 3D map of the garland the effects that draw by it are not listed, as on the main page. Their bits
+	// of the sets stay as they are: "All" and a copy of another interval take them along, a button changes its own.
+	const effects = cat.effects.filter(function(e) { return e.cyclable && (!e.needsMap || state.mapUsable); });
 	lists = {
 		fx: addList('fx', 'disabledAnims', tr('Effects', 'Эффекты'), tr('At least one', 'Нужен хотя бы один'), effects, function(e, button) {
 			button.textContent = e.title;

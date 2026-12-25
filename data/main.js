@@ -153,29 +153,29 @@ function applyState(s) {
 	lastState = s;
 	showInterval(s);
 
-	// An effect that draws by the positions of the LEDs cannot be selected without the map of the mapper app.
-	// Its button is grey like that of an effect excluded from cycling, so the hint names it.
-	// Some of them are for a garland that goes round a tree, and the map tells whether it does.
-	const noMapTitles = [], noTreeTitles = [];
+	// An effect that draws by the positions of the LEDs cannot be selected without the map of the mapper app:
+	// its button is not shown then, "paint" included, and one line below the lists tells there is more to get.
+	// (A unit that can never have the map lists no such effects, so it has no line either.)
+	// Some of them are for a garland that goes round a tree, and the map tells whether it does. On another
+	// garland the button is grey like that of an effect excluded from cycling, so the hint names it.
+	let noMap = false;
+	const noTreeTitles = [];
 	for (const e of catalog.effects) {
 		const ctl = byId('a' + e.id);
 		if (!ctl) continue;
-		const noMap = e.needsMap === true && !s.mapUsable;
-		const noTree = !noMap && e.needsTree === true && !s.mapTree;
-		if (noMap) noMapTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
+		const hidden = e.needsMap === true && !s.mapUsable;
+		const noTree = !hidden && e.needsTree === true && !s.mapTree;
+		if (hidden) noMap = true;
 		if (noTree) noTreeTitles.push(tr('“' + e.title + '”', '«' + e.title + '»'));
+		if (e.needsMap) ctl.nextSibling.style.display = hidden ? 'none' : ''; // the label is the button
 		if (e.cyclable || e.needsMap) {
-			ctl.disabled = noMap || noTree || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
+			ctl.disabled = hidden || noTree || (e.cyclable && ((s.disabledAnims >> e.id) & 1) === 1);
 		}
 	}
 	const hint = byId('nomapmsg');
 	const hints = [];
-	const titles = noMapTitles.join(', ');
-	const one = noMapTitles.length === 1;
-	if (titles !== '') hints.push(tr(
-		(one ? 'The effect ' + titles + ' needs' : 'The effects ' + titles + ' need') +
-		' the 3D map of the garland, which the Liana Mapper app makes.',
-		(one ? 'Эффекту ' : 'Эффектам ') + titles + ' нужна 3D-карта гирлянды: её снимает приложение Liana Mapper.'));
+	if (noMap) hints.push(tr('More effects open once the Liana Mapper app has made the 3D map of the garland.',
+		'Дополнительные эффекты откроются после съёмки 3D-карты гирлянды приложением Liana Mapper.'));
 	const trees = noTreeTitles.join(', ');
 	if (trees !== '') hints.push(tr(
 		(noTreeTitles.length === 1 ? 'The effect ' + trees + ' plays' : 'The effects ' + trees + ' play') +
@@ -227,7 +227,7 @@ function onStartLP(e) {
 	presstimer = setTimeout(function() {
 		presstimer = null;
 		if (lastState === null) return;
-		// by the mask rather than by the look of the button: an effect without the LED map is grey as well
+		// by the mask rather than by the look of the button: an effect for a tree is grey on another garland as well
 		const mask = kind === 'anim' ? lastState.disabledAnims : lastState.disabledPals;
 		send({cmd: 'enable', kind: kind, index: index, enabled: ((mask >> index) & 1) === 1});
 	}, LONG_PRESS_MS);
