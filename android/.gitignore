@@ -9,6 +9,3 @@ captures/
 .cxx/
 *.apk
 *.aab
-# the signing key of the published builds is kept outside the repository
-*.jks
-*.keystore

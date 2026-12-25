@@ -59,7 +59,8 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$APK"
 
-      # Running the workflow again for the same tag replaces the APK of its release
+      # Running the workflow again for the same tag replaces the APK of its release. The release is not marked as
+      # the latest one: readme.MD takes the firmware from releases/latest/download/firmware.bin.
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,6 +68,6 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$APK" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$APK" --verify-tag --title "Liana Mapper $VERSION" \
+            gh release create "$GITHUB_REF_NAME" "$APK" --verify-tag --latest=false --title "Liana Mapper $VERSION" \
               --notes "Liana Mapper $VERSION for Android 8.0 and newer: download the APK below and open it on the phone."
           fi

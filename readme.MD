@@ -60,6 +60,8 @@ Web-интерфейс и приложение Liana Mapper говорят по-
 ## Трёхмерная карта гирлянды
 В каталоге `android/` лежит приложение-компаньон Liana Mapper для Android. Оно по WiFi показывает на гирлянде серии двоичных картинок, снимает их камерой телефона с нескольких точек вокруг гирлянды и вычисляет положение каждого светодиода в пространстве. Протокол, формат файла карты и алгоритмы описаны в [docs/mapping.md](docs/mapping.md).
 
+Готовый APK лежит на [странице релизов](https://github.com/Vasil-Pahomov/Liana/releases), в релизе "Liana Mapper". Как пользоваться приложением и как собрать его самому, написано в [android/README.md](android/README.md).
+
 ВАЖНО: на железе это не проверялось - ни эта часть прошивки на модуле ESP, ни приложение на телефоне, ни съёмка настоящей гирлянды. Есть только сборка, тесты на хосте (`pio test -e native`) и моделирование.
 
 Что для этого умеет прошивка:
@@ -153,6 +155,8 @@ The firmware lists its effects and palettes at `GET /api/catalog` (with Russian 
 
 ## 3D map of the garland
 The `android/` directory holds Liana Mapper, a companion app for Android. Over WiFi it shows series of binary patterns on the garland, films them with the phone camera from several points around the garland and computes the position of every LED in space. The protocol, the map file format and the algorithms are described in [docs/mapping.md](docs/mapping.md) (in Russian).
+
+A ready APK is on the [releases page](https://github.com/Vasil-Pahomov/Liana/releases), in a "Liana Mapper" release. How to use the app and how to build it yourself is described in [android/README.md](android/README.md) (in Russian).
 
 IMPORTANT NOTE: none of this has been tested on hardware - neither this part of the firmware on an ESP board, nor the app on a phone, nor a capture of a real garland. There are only builds, host-side tests (`pio test -e native`) and simulation.
 
