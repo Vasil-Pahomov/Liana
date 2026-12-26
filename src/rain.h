@@ -78,7 +78,7 @@ inline int32_t rainSize(const LedGeometry& geo) {
 // of the distance, or, for a `solid` ball, by its fourth power, so that the ball is bright nearly to its edge.
 // The centre may be outside the garland, up to 32767 from zero either way. The radius is 4095 at most, 16 times
 // the extent of the map, and that of a solid ball 2978: the division below is in whole numbers, and of a larger
-// ball it would leave light at the edge. The effects ask for 3462 at most, and for 408 for a solid one.
+// ball it would leave light at the edge. The effects ask for 1730 at most, and for 408 for a solid one.
 inline void rainBall(const LedPos* pos, int count, int32_t cx, int32_t cy, int32_t cz, uint32_t radius,
                      uint32_t peak, bool solid, const Color& color, Color* out) {
     if (radius == 0 || peak == 0) return; // nothing to light, and nothing to divide by
@@ -118,15 +118,16 @@ inline void rainDark(Color* out, int count) {
 // ---------- circles ----------
 
 #define RAIN_CIRCLES_PER_SECOND 5
-// A circle lives this many frames, 1.6 s: it grows evenly from nothing and goes dim evenly from full to
-// nothing, so it has half its brightness when it has half its last radius.
+// A circle lives this many frames, 1.6 s: it grows evenly from nothing, and goes dim from full to nothing
+// slowly at first and fast at the end, by the cube of its age: half way it still has 7/8 of its brightness,
+// and it has half of it after four fifths of its life.
 #define RAIN_CIRCLE_LIFE 80
-// That radius of half the brightness, in % of the size of the garland (rainSize()): of a circle at the foot
+// Its radius half way through its life, in % of the size of the garland (rainSize()): of a circle at the foot
 // and of one at the top, evenly between them. The radius of a circle is where its light is half of what it is
 // at its centre, and not where it ends: after the gamma table what is next to its edge is hardly seen, and a
 // circle measured by its edge would look smaller than its size.
-#define RAIN_CIRCLE_FOOT 30
-#define RAIN_CIRCLE_TOP 10
+#define RAIN_CIRCLE_FOOT 15
+#define RAIN_CIRCLE_TOP 5
 // The edge of a circle, where its light ends, is this many times, in 1/128, its radius: the square root of
 // two, as the light falls by a parabola
 #define RAIN_CIRCLE_EDGE 181
@@ -140,7 +141,7 @@ struct RainCircle {
     Color color;
 };
 
-// The last radius, in 1/16 of a unit, of a circle born where LED i is: twice the radius of half the brightness.
+// The last radius, in 1/16 of a unit, of a circle born where LED i is: twice the radius half way through its life.
 // On a garland without a height every circle is as one half way up.
 inline uint32_t rainCircleReach(const LedGeometry& geo, int i) {
     const int32_t h = geo.zMax >= SWEEP_MIN_EXTENT ? geo.height(i) : 128;
@@ -152,12 +153,13 @@ inline uint32_t rainCircleReach(const LedGeometry& geo, int i) {
 inline uint32_t rainCircleRadius(const RainCircle& c) {
     return (uint32_t)c.reach * c.age / RAIN_CIRCLE_LIFE;
 }
-// its edge, in 1/16 of a unit from the centre: 3462 at most, on a garland 255 tall
+// its edge, in 1/16 of a unit from the centre: 1730 at most, on a garland 255 tall
 inline uint32_t rainCircleEdge(const RainCircle& c) {
     return rainCircleRadius(c) * RAIN_CIRCLE_EDGE / 128;
 }
 inline uint32_t rainCirclePeak(const RainCircle& c) {
-    return (uint32_t)(RAIN_CIRCLE_LIFE - c.age) * 256 / RAIN_CIRCLE_LIFE;
+    const uint32_t life = RAIN_CIRCLE_LIFE, age = c.age;
+    return 256 - 256 * age * age * age / (life * life * life); // the cube of 80 times 256 is below 2^27
 }
 
 inline void rainCirclesBegin(RainCircle* circles) {

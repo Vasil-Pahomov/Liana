@@ -2867,8 +2867,8 @@ void test_rain_balls_add_up_until_a_channel_is_full() {
 }
 
 void test_rain_ball_is_right_for_the_largest_and_the_farthest() {
-    // The largest circle there is, at the end of its life at the foot of a garland 255 tall, its edge 216 units
-    // from its centre, which is in a corner of the map: the LEDs along an edge and along the diagonal of the cube
+    // A ball twice as large as the largest circle there is, its edge 216 units from its centre, which is in a
+    // corner of the map: the LEDs along an edge and along the diagonal of the cube
     LedPos pos[256];
     Color out[256];
     for (int far = 0; far < 2; far++) {
@@ -2883,7 +2883,7 @@ void test_rain_ball_is_right_for_the_largest_and_the_farthest() {
     }
     // a ball of any radius gets no brighter towards its edge, and has no light at it
     makeRow(pos, 200, 1, 0);
-    const uint32_t radii[] = { 1, 2, 3, 15, 16, 17, 255, 256, 257, 408, 2448, 3462 };
+    const uint32_t radii[] = { 1, 2, 3, 15, 16, 17, 255, 256, 257, 408, 1730, 2448, 3462 };
     for (uint32_t radius : radii) {
         for (int solid = 0; solid < 2; solid++) {
             rainDark(out, 200);
@@ -2916,10 +2916,11 @@ void test_rain_circle_reach_goes_by_its_height() {
     LedGeometry g;
     makeTree(pos, TREE_LEDS, 8);
     geoFinish(g, pos, TREE_LEDS, true, true);
-    // 255 tall. Half the brightness at 30 % of that at the foot and at 10 % at the top; twice as far at the end
-    TEST_ASSERT_EQUAL_UINT32(2 * 30 * 255 * RAIN_SUB / 100, rainCircleReach(g, 0));
-    TEST_ASSERT_EQUAL_UINT32(2 * 10 * 255 * RAIN_SUB / 100, rainCircleReach(g, TREE_LEDS - 1));
-    TEST_ASSERT_UINT32_WITHIN(16, 2 * 20 * 255 * RAIN_SUB / 100, rainCircleReach(g, TREE_LEDS / 2));
+    // 255 tall. Half the brightness at 15 % of that at the foot and at 5 % at the top half way
+    // through the life; twice as far at the end
+    TEST_ASSERT_EQUAL_UINT32(2 * 15 * 255 * RAIN_SUB / 100, rainCircleReach(g, 0));
+    TEST_ASSERT_EQUAL_UINT32(2 * 5 * 255 * RAIN_SUB / 100, rainCircleReach(g, TREE_LEDS - 1));
+    TEST_ASSERT_UINT32_WITHIN(16, 2 * 10 * 255 * RAIN_SUB / 100, rainCircleReach(g, TREE_LEDS / 2));
     for (int i = 1; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(rainCircleReach(g, i) < rainCircleReach(g, i - 1));
 
     TEST_ASSERT_EQUAL_INT32(255, rainSize(g));
@@ -2928,19 +2929,19 @@ void test_rain_circle_reach_goes_by_its_height() {
     makeWall(pos, 0);
     geoFinish(g, pos, 80, true, false);
     TEST_ASSERT_EQUAL_INT32(GEO_UNITS / 2, rainSize(g));
-    TEST_ASSERT_EQUAL_UINT32(2 * 30 * 127 * RAIN_SUB / 100, rainCircleReach(g, 0));
-    TEST_ASSERT_EQUAL_UINT32(2 * 10 * 127 * RAIN_SUB / 100, rainCircleReach(g, 79));
+    TEST_ASSERT_EQUAL_UINT32(2 * 15 * 127 * RAIN_SUB / 100, rainCircleReach(g, 0));
+    TEST_ASSERT_EQUAL_UINT32(2 * 5 * 127 * RAIN_SUB / 100, rainCircleReach(g, 79));
     // one 150 tall and 200 wide: shares of its height
     for (int i = 0; i < 80; i++) pos[i].z = (uint8_t)(pos[i].z * 3 / 2);
     geoFinish(g, pos, 80, true, false);
     TEST_ASSERT_EQUAL_INT32(150, rainSize(g));
-    TEST_ASSERT_EQUAL_UINT32(2 * 30 * 150 * RAIN_SUB / 100, rainCircleReach(g, 0));
+    TEST_ASSERT_EQUAL_UINT32(2 * 15 * 150 * RAIN_SUB / 100, rainCircleReach(g, 0));
 
     // no height: the same shares of half its largest extent, and every circle as one half way up
     for (int i = 0; i < 10; i++) pos[i] = { (uint8_t)(28 + 20 * i), 128, (uint8_t)(i & 3), 0 };
     geoFinish(g, pos, 10, true, false);
     TEST_ASSERT_EQUAL_INT32(GEO_UNITS / 2, rainSize(g));
-    for (int i = 0; i < 10; i++) TEST_ASSERT_UINT32_WITHIN(8, 2 * 20 * 127 * RAIN_SUB / 100, rainCircleReach(g, i));
+    for (int i = 0; i < 10; i++) TEST_ASSERT_UINT32_WITHIN(8, 2 * 10 * 127 * RAIN_SUB / 100, rainCircleReach(g, i));
     TEST_ASSERT_EQUAL_UINT32(rainCircleReach(g, 0), rainCircleReach(g, 3));
 }
 
@@ -2965,47 +2966,56 @@ void test_rain_circle_spreads_and_goes_dim() {
     rainCirclesDraw(circles, pos, TREE_LEDS, out);
     for (int i = 0; i < TREE_LEDS; i++) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
 
-    // every frame it is wider and dimmer, by the same step
+    // every frame it is wider, by the same step, and dimmer, by a step that only grows
+    uint32_t dimmed = 0;
     for (int age = 1; age < RAIN_CIRCLE_LIFE; age++) {
         const uint32_t radius = rainCircleRadius(c), peak = rainCirclePeak(c);
         c.age = (uint8_t)age;
-        TEST_ASSERT_UINT32_WITHIN(1, 2448 / RAIN_CIRCLE_LIFE, rainCircleRadius(c) - radius);
-        TEST_ASSERT_UINT32_WITHIN(1, 256 / RAIN_CIRCLE_LIFE, peak - rainCirclePeak(c));
+        TEST_ASSERT_UINT32_WITHIN(1, 1224 / RAIN_CIRCLE_LIFE, rainCircleRadius(c) - radius);
+        TEST_ASSERT_TRUE(rainCirclePeak(c) <= peak);
+        const uint32_t step = peak - rainCirclePeak(c);
+        TEST_ASSERT_TRUE(step + 1 >= dimmed); // but for the rounding
+        dimmed = step;
         TEST_ASSERT_TRUE(rainCirclePeak(c) > 0);
     }
+    TEST_ASSERT_UINT32_WITHIN(1, 3 * 256 / RAIN_CIRCLE_LIFE, dimmed); // three times as fast as evenly
+    c.age = RAIN_CIRCLE_LIFE / 4;
+    TEST_ASSERT_EQUAL_UINT32(252, rainCirclePeak(c));
+    c.age = RAIN_CIRCLE_LIFE * 4 / 5;
+    TEST_ASSERT_UINT32_WITHIN(4, 128, rainCirclePeak(c));
 
-    // Half way through its life it has half its brightness, and its radius is 30 % of the height of the garland
+    // Half way through its life it has 7/8 of its brightness, and its radius is 15 % of the height of the garland
     c.age = RAIN_CIRCLE_LIFE / 2;
-    TEST_ASSERT_EQUAL_UINT32(30 * 255 * RAIN_SUB / 100, rainCircleRadius(c));
-    TEST_ASSERT_EQUAL_UINT32(128, rainCirclePeak(c));
+    TEST_ASSERT_EQUAL_UINT32(15 * 255 * RAIN_SUB / 100, rainCircleRadius(c));
+    TEST_ASSERT_EQUAL_UINT32(224, rainCirclePeak(c));
     rainCirclesDraw(circles, pos, TREE_LEDS, out);
-    TEST_ASSERT_TRUE(sameColor(Color(127, 127, 127), out[0])); // the LED at its centre
-    // The radius is where the light of the circle is half of that at its centre: 76.5 units here. Its edge,
+    TEST_ASSERT_TRUE(sameColor(Color(223, 223, 223), out[0])); // the LED at its centre
+    // The radius is where the light of the circle is half of that at its centre: 38.25 units here. Its edge,
     // where the light ends, is the square root of two times as far
     const float edge = rainCircleEdge(c) / (float)RAIN_SUB;
-    TEST_ASSERT_FLOAT_WITHIN(0.2f, 76.5f * 1.41421f, edge);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 38.25f * 1.41421f, edge);
     int lit = 0, half = 0;
     for (int i = 0; i < TREE_LEDS; i++) {
         const float dx = (float)pos[i].x - pos[0].x, dy = (float)pos[i].y - pos[0].y, dz = (float)pos[i].z - pos[0].z;
         const float away = dx * dx + dy * dy + dz * dz, share = away / (edge * edge);
         if (share >= 1) TEST_ASSERT_TRUE(sameColor(Color(), out[i]));
-        else TEST_ASSERT_UINT8_WITHIN(1, 127.5f * (1 - share), out[i].r);
+        else TEST_ASSERT_UINT8_WITHIN(1, 223.125f * (1 - share), out[i].r);
         if (out[i].r > 0) lit++;
-        if (away <= 76.5f * 76.5f) {
-            TEST_ASSERT_TRUE(out[i].r >= 63); // within the radius: half of the 127 at the centre and more
+        if (away <= 38.25f * 38.25f) {
+            TEST_ASSERT_TRUE(out[i].r >= 111); // within the radius: half of the 223 at the centre and more
             half++;
         } else {
-            TEST_ASSERT_TRUE(out[i].r <= 64);
+            TEST_ASSERT_TRUE(out[i].r <= 112);
         }
     }
-    TEST_ASSERT_TRUE(half > 5 && lit > half);
+    TEST_ASSERT_TRUE(half > 3 && lit > half);
     TEST_ASSERT_TRUE(lit < TREE_LEDS / 2); // a spot at the foot of the tree, not the whole of it
 
     // a circle at the top is a third as wide at the same age
     TEST_ASSERT_TRUE(rainCircleBorn(circles, g, TREE_LEDS - 1, Color(255, 255, 255)));
     circles[1].age = RAIN_CIRCLE_LIFE / 2;
-    TEST_ASSERT_EQUAL_UINT32(10 * 255 * RAIN_SUB / 100, rainCircleRadius(circles[1]));
-    TEST_ASSERT_EQUAL_UINT32(128, rainCirclePeak(circles[1]));
+    TEST_ASSERT_EQUAL_UINT32(5 * 255 * RAIN_SUB / 100, rainCircleRadius(circles[1]));
+    TEST_ASSERT_EQUAL_UINT32(224, rainCirclePeak(circles[1]));
 
     // at the end of its life it is gone, and its place is free
     c.age = RAIN_CIRCLE_LIFE - 1;
@@ -3023,37 +3033,38 @@ void test_rain_circle_spreads_and_goes_dim() {
 
 void test_rain_circles_overlap_by_adding_their_colors() {
     LedPos pos[3];
-    makeRow(pos, 3, 15, 0); // a garland 200 tall with two LEDs at its foot, 30 apart
-    for (int i = 0; i < 3; i++) pos[i].z = (uint8_t)(i == 1 ? 200 : 0);
+    makeRow(pos, 3, 15, 0); // a garland 200 tall with two LEDs at its foot, 15 apart
+    for (int i = 0; i < 3; i++) pos[i].z = (uint8_t)(i == 2 ? 200 : 0);
     LedGeometry g;
     geoFinish(g, pos, 3, true, false);
     RainCircle circles[RAIN_CIRCLES];
     rainCirclesBegin(circles);
     TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 0, Color(255, 0, 0)));
-    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 2, Color(255, 255, 0)));
-    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 8; // a radius of 15 units, an edge at 21
+    TEST_ASSERT_TRUE(rainCircleBorn(circles, g, 1, Color(255, 255, 0)));
+    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 8; // a radius of 7.5 units, an edge at 10.6
     Color out[3];
     rainCirclesDraw(circles, pos, 3, out);
-    TEST_ASSERT_TRUE(sameColor(Color(223, 0, 0), out[0])); // neither reaches the LED of the other yet
-    TEST_ASSERT_TRUE(sameColor(Color(223, 223, 0), out[2]));
-    // A radius of 30 units, three quarters of the brightness. Each LED is at the radius of the other circle,
-    // and gets half of what that one has at its centre: 191 of its own and 95; red is full
+    TEST_ASSERT_TRUE(sameColor(Color(255, 0, 0), out[0])); // neither reaches the LED of the other yet
+    TEST_ASSERT_TRUE(sameColor(Color(255, 255, 0), out[1]));
+    // A radius of 15 units, 252/256 of the brightness. Each LED is at the radius of the other circle,
+    // and gets half of what that one has at its centre: 251 of its own and 125; red is full
     circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 4;
     rainCirclesDraw(circles, pos, 3, out);
-    TEST_ASSERT_TRUE(sameColor(Color(255, 95, 0), out[0]));
-    TEST_ASSERT_TRUE(sameColor(Color(255, 191, 0), out[2]));
-    // a radius of 60 units, half the brightness: the LED is half a radius from the other centre, which is
-    // seven eighths of that one's 127
-    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 2;
+    TEST_ASSERT_TRUE(sameColor(Color(255, 125, 0), out[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(255, 251, 0), out[1]));
+    // a radius of 52.5 units, a third of the brightness: 84 of its own, and 81 of the other circle, whose
+    // centre is less than a third of the radius away; the sum is less than a LED has
+    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE * 7 / 8;
     rainCirclesDraw(circles, pos, 3, out);
-    TEST_ASSERT_TRUE(sameColor(Color(127 + 111, 111, 0), out[0]));
-    TEST_ASSERT_TRUE(sameColor(Color(127 + 111, 127, 0), out[2]));
-    TEST_ASSERT_TRUE(sameColor(Color(), out[1])); // far above both
+    TEST_ASSERT_TRUE(sameColor(Color(84 + 81, 81, 0), out[0]));
+    TEST_ASSERT_TRUE(sameColor(Color(84 + 81, 84, 0), out[1]));
+    TEST_ASSERT_TRUE(sameColor(Color(), out[2])); // far above both
     circles[1].color = Color(255, 255, 255);
     circles[0].color = Color(255, 255, 255);
+    circles[0].age = circles[1].age = RAIN_CIRCLE_LIFE / 2;
     circles[2] = circles[0];
     rainCirclesDraw(circles, pos, 3, out);
-    TEST_ASSERT_TRUE(sameColor(Color(255, 255, 255), out[0])); // 127 + 127 + 111 is more than a LED has
+    TEST_ASSERT_TRUE(sameColor(Color(255, 255, 255), out[0])); // 223 + 223 + 195 is more than a LED has
 }
 
 void test_rain_circles_are_born_at_the_leds_five_times_a_second() {
